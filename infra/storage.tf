@@ -3,8 +3,8 @@
 
 resource "azurerm_storage_account" "main" {
   name                            = "st${local.compact}"
-  location                        = azurerm_resource_group.main.location
-  resource_group_name             = azurerm_resource_group.main.name
+  location                        = data.azurerm_resource_group.main.location
+  resource_group_name             = data.azurerm_resource_group.main.name
   account_tier                    = "Standard"
   account_replication_type        = var.storage_replication_type
   account_kind                    = "StorageV2"
@@ -47,8 +47,8 @@ resource "azurerm_storage_container" "deployments" {
 
 resource "azurerm_private_endpoint" "blob" {
   name                          = "pe-${local.name}-blob"
-  location                      = azurerm_resource_group.main.location
-  resource_group_name           = azurerm_resource_group.main.name
+  location                      = data.azurerm_resource_group.main.location
+  resource_group_name           = data.azurerm_resource_group.main.name
   subnet_id                     = azurerm_subnet.private_endpoints.id
   custom_network_interface_name = "nic-pe-${local.name}-blob"
   tags                          = local.tags
@@ -90,17 +90,9 @@ resource "time_sleep" "rbac_propagation" {
     azurerm_role_assignment.deployer_kv,
     azurerm_private_endpoint.blob,
     azurerm_private_endpoint.vault,
+    # When Terraform runs on the private runners it reaches Key Vault through the peering + DNS links.
+    azurerm_private_dns_zone_virtual_network_link.links,
+    azurerm_virtual_network_peering.spoke_to_hub,
+    azurerm_virtual_network_peering.hub_to_spoke,
   ]
-}
-
-# The app package is named after its content hash, so every code change produces a new URL and the
-# web app picks it up on the next restart (which Terraform triggers by changing the app setting).
-resource "azurerm_storage_blob" "app_package" {
-  name                 = "app-${filemd5(var.app_package_path)}.zip"
-  storage_container_id = azurerm_storage_container.deployments.id
-  type                 = "Block"
-  source               = var.app_package_path
-  content_type         = "application/zip"
-
-  depends_on = [time_sleep.rbac_propagation]
 }

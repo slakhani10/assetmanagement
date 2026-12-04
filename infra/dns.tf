@@ -11,7 +11,7 @@ locals {
   # The spoke VNet is always linked; the hub VNet too when provided (for VPN / on-prem resolution).
   dns_link_vnets = merge(
     { spoke = azurerm_virtual_network.main.id },
-    var.hub_vnet_id == null ? {} : { hub = var.hub_vnet_id }
+    local.hub_vnet_id == null ? {} : { hub = local.hub_vnet_id }
   )
 
   dns_links = {
@@ -23,7 +23,7 @@ locals {
 resource "azurerm_private_dns_zone" "zones" {
   for_each            = local.private_dns_zones
   name                = each.value
-  resource_group_name = azurerm_resource_group.main.name
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = local.tags
 }
 

@@ -14,6 +14,8 @@ build/
 *.tfstate.*
 infra/backend.hcl
 infra/.terraform.lock.hcl.bak
-infra/terraform.tfvars
-infra/*.tfplan
+terraform.tfvars
+*.tfplan
+tfplan
 crash.log
+app/assetmgmt/VERSION

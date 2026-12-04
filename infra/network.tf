@@ -1,7 +1,7 @@
 resource "azurerm_virtual_network" "main" {
   name                = "vnet-${local.name}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   address_space       = [var.vnet_address_space]
   tags                = local.tags
 }
@@ -11,7 +11,7 @@ resource "azurerm_virtual_network" "main" {
 # Outbound traffic from the web app (VNet integration, route-all).
 resource "azurerm_subnet" "app_integration" {
   name                            = "snet-app-integration"
-  resource_group_name             = azurerm_resource_group.main.name
+  resource_group_name             = data.azurerm_resource_group.main.name
   virtual_network_name            = azurerm_virtual_network.main.name
   address_prefixes                = [var.subnets.app_integration]
   default_outbound_access_enabled = false
@@ -28,7 +28,7 @@ resource "azurerm_subnet" "app_integration" {
 # Private endpoints for the web app, Blob Storage and Key Vault.
 resource "azurerm_subnet" "private_endpoints" {
   name                              = "snet-private-endpoints"
-  resource_group_name               = azurerm_resource_group.main.name
+  resource_group_name               = data.azurerm_resource_group.main.name
   virtual_network_name              = azurerm_virtual_network.main.name
   address_prefixes                  = [var.subnets.private_endpoints]
   default_outbound_access_enabled   = false
@@ -38,7 +38,7 @@ resource "azurerm_subnet" "private_endpoints" {
 # PostgreSQL Flexible Server is VNet-injected into this delegated subnet.
 resource "azurerm_subnet" "postgres" {
   name                            = "snet-postgres"
-  resource_group_name             = azurerm_resource_group.main.name
+  resource_group_name             = data.azurerm_resource_group.main.name
   virtual_network_name            = azurerm_virtual_network.main.name
   address_prefixes                = [var.subnets.postgres]
   default_outbound_access_enabled = false
@@ -55,7 +55,7 @@ resource "azurerm_subnet" "postgres" {
 resource "azurerm_subnet" "jumpbox" {
   count                           = var.enable_jumpbox ? 1 : 0
   name                            = "snet-jumpbox"
-  resource_group_name             = azurerm_resource_group.main.name
+  resource_group_name             = data.azurerm_resource_group.main.name
   virtual_network_name            = azurerm_virtual_network.main.name
   address_prefixes                = [var.subnets.jumpbox]
   default_outbound_access_enabled = false
@@ -64,7 +64,7 @@ resource "azurerm_subnet" "jumpbox" {
 resource "azurerm_subnet" "bastion" {
   count                = var.enable_jumpbox ? 1 : 0
   name                 = "AzureBastionSubnet" # name required by Azure
-  resource_group_name  = azurerm_resource_group.main.name
+  resource_group_name  = data.azurerm_resource_group.main.name
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = [var.subnets.bastion]
 }
@@ -75,8 +75,8 @@ resource "azurerm_subnet" "bastion" {
 
 resource "azurerm_public_ip" "nat" {
   name                = "pip-${local.name}-nat"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   allocation_method   = "Static"
   sku                 = "Standard"
   tags                = local.tags
@@ -84,8 +84,8 @@ resource "azurerm_public_ip" "nat" {
 
 resource "azurerm_nat_gateway" "main" {
   name                    = "ng-${local.name}"
-  location                = azurerm_resource_group.main.location
-  resource_group_name     = azurerm_resource_group.main.name
+  location                = data.azurerm_resource_group.main.location
+  resource_group_name     = data.azurerm_resource_group.main.name
   sku_name                = "Standard"
   idle_timeout_in_minutes = 10
   tags                    = local.tags
@@ -111,15 +111,15 @@ resource "azurerm_subnet_nat_gateway_association" "jumpbox" {
 
 resource "azurerm_network_security_group" "app_integration" {
   name                = "nsg-${local.name}-app-integration"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = local.tags
 }
 
 resource "azurerm_network_security_group" "private_endpoints" {
   name                = "nsg-${local.name}-private-endpoints"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = local.tags
 
   security_rule {
@@ -149,8 +149,8 @@ resource "azurerm_network_security_group" "private_endpoints" {
 
 resource "azurerm_network_security_group" "postgres" {
   name                = "nsg-${local.name}-postgres"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = local.tags
 
   security_rule {
@@ -194,8 +194,8 @@ resource "azurerm_network_security_group" "postgres" {
 resource "azurerm_network_security_group" "jumpbox" {
   count               = var.enable_jumpbox ? 1 : 0
   name                = "nsg-${local.name}-jumpbox"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = local.tags
 
   security_rule {
@@ -246,13 +246,34 @@ resource "azurerm_subnet_network_security_group_association" "jumpbox" {
 
 # ---------------------------------------------------------------- optional hub peering
 
+locals {
+  # CI passes "" for "no hub" (e.g. a plan-only run before the runners exist).
+  hub_vnet_id = var.hub_vnet_id == "" ? null : var.hub_vnet_id
+  # /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<name>
+  hub_vnet_parts = local.hub_vnet_id == null ? [] : split("/", local.hub_vnet_id)
+}
+
 resource "azurerm_virtual_network_peering" "spoke_to_hub" {
-  count                        = var.hub_vnet_id == null ? 0 : 1
+  count                        = local.hub_vnet_id == null ? 0 : 1
   name                         = "peer-${local.name}-to-hub"
-  resource_group_name          = azurerm_resource_group.main.name
+  resource_group_name          = data.azurerm_resource_group.main.name
   virtual_network_name         = azurerm_virtual_network.main.name
-  remote_virtual_network_id    = var.hub_vnet_id
+  remote_virtual_network_id    = local.hub_vnet_id
   allow_virtual_network_access = true
   allow_forwarded_traffic      = true
   use_remote_gateways          = var.use_hub_gateway
+}
+
+# The hub side of the peering. Needs rights on the hub VNet; the deployment identity has them on the
+# runners' VNet. Turn off with manage_hub_peering = false for a hub you don't manage (e.g. a corporate
+# hub); then create this peering in the hub yourself.
+resource "azurerm_virtual_network_peering" "hub_to_spoke" {
+  count                        = local.hub_vnet_id != null && var.manage_hub_peering ? 1 : 0
+  name                         = "peer-hub-to-${local.name}"
+  resource_group_name          = local.hub_vnet_parts[4]
+  virtual_network_name         = local.hub_vnet_parts[8]
+  remote_virtual_network_id    = azurerm_virtual_network.main.id
+  allow_virtual_network_access = true
+  allow_forwarded_traffic      = true
+  allow_gateway_transit        = var.use_hub_gateway
 }

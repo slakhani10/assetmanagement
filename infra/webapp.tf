@@ -1,7 +1,7 @@
 resource "azurerm_service_plan" "main" {
   name                = "asp-${local.name}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   os_type             = "Linux"
   sku_name            = var.app_service_sku
   tags                = local.tags
@@ -9,8 +9,8 @@ resource "azurerm_service_plan" "main" {
 
 resource "azurerm_linux_web_app" "main" {
   name                = local.web_app_name
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   service_plan_id     = azurerm_service_plan.main.id
   https_only          = true
   tags                = local.tags
@@ -47,8 +47,10 @@ resource "azurerm_linux_web_app" "main" {
   }
 
   app_settings = merge({
-    # Code: a pre-built zip in private Blob Storage, fetched with the managed identity.
-    WEBSITE_RUN_FROM_PACKAGE                     = azurerm_storage_blob.app_package.url
+    # Code: a pre-built zip in private Blob Storage, fetched with the managed identity. The URL is set by
+    # scripts/deploy_app.sh on every deployment (see lifecycle below); until the first one, the site has
+    # no code to run.
+    WEBSITE_RUN_FROM_PACKAGE                     = "${azurerm_storage_account.main.primary_blob_endpoint}${azurerm_storage_container.deployments.name}/not-deployed-yet.zip"
     WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID = azurerm_user_assigned_identity.app.id
     SCM_DO_BUILD_DURING_DEPLOYMENT               = "false"
     ENABLE_ORYX_BUILD                            = "false"
@@ -63,14 +65,14 @@ resource "azurerm_linux_web_app" "main" {
     AZURE_STORAGE_ACCOUNT_URL = azurerm_storage_account.main.primary_blob_endpoint
     AZURE_STORAGE_CONTAINER   = azurerm_storage_container.documents.name
     MAX_UPLOAD_MB             = "50"
-    }, var.enable_entra_auth ? {
+    }, local.entra_enabled ? {
     # Sign-in uses the managed identity as a federated credential instead of a client secret.
     OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID = azurerm_user_assigned_identity.app.client_id
   } : {})
 
   # Microsoft Entra ID sign-in in front of every page (App Service Authentication / "Easy Auth").
   dynamic "auth_settings_v2" {
-    for_each = var.enable_entra_auth ? [1] : []
+    for_each = local.entra_enabled ? [1] : []
     content {
       auth_enabled           = true
       require_authentication = true
@@ -80,10 +82,10 @@ resource "azurerm_linux_web_app" "main" {
       excluded_paths         = ["/healthz"] # platform health probe
 
       active_directory_v2 {
-        client_id                  = azuread_application.web[0].client_id
+        client_id                  = var.entra_app_client_id
         tenant_auth_endpoint       = "https://login.microsoftonline.com/${data.azurerm_client_config.current.tenant_id}/v2.0"
         client_secret_setting_name = "OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID"
-        allowed_audiences          = ["api://${azuread_application.web[0].client_id}", azuread_application.web[0].client_id]
+        allowed_audiences          = ["api://${var.entra_app_client_id}", var.entra_app_client_id]
       }
 
       login {
@@ -113,12 +115,22 @@ resource "azurerm_linux_web_app" "main" {
     azurerm_postgresql_flexible_server_database.app,
     azuread_application_federated_identity_credential.web_app,
   ]
+
+  lifecycle {
+    # Application deployments change this; Terraform must not roll the site back to an older package.
+    ignore_changes = [app_settings["WEBSITE_RUN_FROM_PACKAGE"]]
+
+    precondition {
+      condition     = !var.enable_entra_auth || (var.entra_app_client_id != null && var.entra_app_client_id != "")
+      error_message = "enable_entra_auth needs entra_app_client_id (output of infra/bootstrap)."
+    }
+  }
 }
 
 resource "azurerm_private_endpoint" "webapp" {
   name                          = "pe-${local.name}-web"
-  location                      = azurerm_resource_group.main.location
-  resource_group_name           = azurerm_resource_group.main.name
+  location                      = data.azurerm_resource_group.main.location
+  resource_group_name           = data.azurerm_resource_group.main.name
   subnet_id                     = azurerm_subnet.private_endpoints.id
   custom_network_interface_name = "nic-pe-${local.name}-web"
   tags                          = local.tags

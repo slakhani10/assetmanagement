@@ -5,6 +5,8 @@
 set -euo pipefail
 
 PYTHON_VERSION="${PYTHON_VERSION:-3.12}"
+# Reported by /healthz so a deployment can confirm the new code is live (CI passes the commit SHA).
+BUILD_VERSION="${BUILD_VERSION:-dev}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build/package"
 DIST="$ROOT/dist"
@@ -27,6 +29,7 @@ python3 -m pip install \
 cp "$ROOT/app/wsgi.py" "$ROOT/app/migrate.py" "$BUILD/"
 cp -r "$ROOT/app/assetmgmt" "$ROOT/app/migrations" "$BUILD/"
 find "$BUILD" -name '__pycache__' -type d -prune -exec rm -rf {} +
+printf '%s\n' "$BUILD_VERSION" > "$BUILD/assetmgmt/VERSION"
 
 rm -f "$DIST/app.zip"
 # Fixed timestamps keep the zip byte-identical between builds of the same code, so Terraform only
@@ -34,4 +37,4 @@ rm -f "$DIST/app.zip"
 find "$BUILD" -exec touch -h -d '2020-01-01T00:00:00Z' {} +
 (cd "$BUILD" && find . -type f | LC_ALL=C sort | zip -q -X -D "$DIST/app.zip" -@)
 
-echo "Built $DIST/app.zip ($(du -h "$DIST/app.zip" | cut -f1)) for Python $PYTHON_VERSION"
+echo "Built $DIST/app.zip ($(du -h "$DIST/app.zip" | cut -f1)) for Python $PYTHON_VERSION, version $BUILD_VERSION"

@@ -67,11 +67,17 @@ variable "subnets" {
 variable "hub_vnet_id" {
   description = <<-EOT
     Optional resource ID of an existing hub virtual network (with your VPN / ExpressRoute gateway).
-    When set, this spoke is peered to it and the private DNS zones are linked to it so on-premises /
-    VPN users can reach the site. Create the reverse (hub -> spoke) peering in the hub.
+    When set, the two networks are peered and the private DNS zones are linked to the hub, so machines
+    there (the GitHub runners from infra/runners, or VPN users) reach the site over private endpoints.
   EOT
   type        = string
   default     = null
+}
+
+variable "manage_hub_peering" {
+  description = "Also create the hub-to-spoke peering (needs rights on the hub VNet). Set false for a hub you don't manage."
+  type        = bool
+  default     = true
 }
 
 variable "use_hub_gateway" {
@@ -82,9 +88,9 @@ variable "use_hub_gateway" {
 
 variable "deployer_ip_addresses" {
   description = <<-EOT
-    Public IPv4 addresses (no CIDR suffix) of the machine running Terraform. Terraform must write the
-    app package to Blob Storage and secrets to Key Vault; these addresses are allowed through those two
-    firewalls. Leave empty when running Terraform from inside the VNet (self-hosted runner / jumpbox),
+    Public IPv4 addresses (no CIDR suffix) of the machine running Terraform. Terraform (and
+    scripts/deploy_app.sh) must reach Blob Storage and Key Vault; these addresses are allowed through those
+    two firewalls. Leave empty when running from inside the VNet (the self-hosted runners / jumpbox),
     in which case Storage and Key Vault public network access is fully disabled.
   EOT
   type        = list(string)
@@ -108,12 +114,6 @@ variable "python_version" {
   description = "Python runtime version. Must match the version scripts/build_package.sh targets."
   type        = string
   default     = "3.12"
-}
-
-variable "app_package_path" {
-  description = "Path to the zip produced by scripts/build_package.sh."
-  type        = string
-  default     = "../dist/app.zip"
 }
 
 variable "postgres_sku" {
@@ -169,25 +169,16 @@ variable "jumpbox_admin_username" {
 # ----------------------------------------------------------------- sign-in (Microsoft Entra ID)
 
 variable "enable_entra_auth" {
-  description = <<-EOT
-    Require Microsoft Entra ID sign-in for the whole site (App Service Authentication). Terraform creates
-    the app registration, so whoever runs it needs permission to create app registrations in the tenant.
-  EOT
+  description = "Require Microsoft Entra ID sign-in for the whole site (App Service Authentication). Needs entra_app_client_id."
   type        = bool
   default     = true
 }
 
-variable "app_user_object_ids" {
+variable "entra_app_client_id" {
   description = <<-EOT
-    Object IDs of the Entra ID users and/or security groups allowed to use the app (a group is easiest).
-    With restrict_to_assigned_users = true, nobody else in the tenant can sign in.
+    Client ID of the sign-in app registration created by infra/bootstrap (its entra_app_client_id output).
+    This configuration sets the app's redirect URI and lets the web app's managed identity sign in as it.
   EOT
-  type        = list(string)
-  default     = []
-}
-
-variable "restrict_to_assigned_users" {
-  description = "Only users/groups in app_user_object_ids may sign in. When false, anyone in your tenant can."
-  type        = bool
-  default     = true
+  type        = string
+  default     = null
 }

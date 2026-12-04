@@ -7,6 +7,7 @@ import mimetypes
 import uuid
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from flask import (
     Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for,
@@ -117,10 +118,21 @@ def _as_of() -> date:
 
 # --------------------------------------------------------------------------- dashboard
 
+def _app_version() -> str:
+    """Build version stamped into the package by scripts/build_package.sh ("dev" when run from source)."""
+    try:
+        return (Path(__file__).with_name("VERSION")).read_text().strip() or "dev"
+    except OSError:
+        return "dev"
+
+
+APP_VERSION = _app_version()
+
+
 @bp.get("/healthz")
 def healthz():
     db.session.execute(select(1))
-    return {"status": "ok"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 @bp.get("/")

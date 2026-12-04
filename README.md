@@ -69,41 +69,90 @@ Example: $324,600 rent, $48,500 taxes → NOI $272,854 → **$3,410,675** at an 
 
 ## Deploy
 
-Prerequisites: Terraform ≥ 1.7, Azure CLI (`az login`), Python 3.12 + `zip`, and an account with
-**Owner** (or Contributor + User Access Administrator) on the subscription, since Terraform creates role
-assignments. With sign-in enabled it also needs to be able to **create app registrations** in Entra ID
-(allowed for all users by default; otherwise the *Application Developer* role).
+There are three Terraform configurations, applied in this order:
+
+| Folder | What it creates | Who runs it |
+|---|---|---|
+| `infra/bootstrap` | Terraform state storage, the resource groups, the Entra ID app registration (sign-in) and the GitHub Actions identity | You, once, as an admin |
+| `infra/runners` | A small private VNet with self-hosted GitHub runners (no public IPs, egress via NAT) | The **Infrastructure** workflow |
+| `infra` | The application platform (diagram above), peered to the runner VNet | The **Infrastructure** workflow, from the runners |
+
+The application itself is not deployed by Terraform: `scripts/build_package.sh` builds `dist/app.zip` and
+`scripts/deploy_app.sh` uploads it to private Blob Storage, points the web app at it and waits until
+`/healthz` reports the new version. On start-up the app applies pending database migrations.
+
+### 1. Bootstrap (once, from your machine)
+
+Prerequisites: Terraform ≥ 1.7, Azure CLI (`az login`), **Owner** on the subscription, and in Entra ID the
+right to create app registrations and grant admin consent (*Privileged Role Administrator* or
+*Global Administrator*, needed for the Microsoft Graph permission given to the GitHub identity).
 
 ```bash
-# 1. One time: create the Terraform state storage account
+cp infra/bootstrap/terraform.tfvars.example infra/bootstrap/terraform.tfvars
+#   set subscription_id and app_user_object_ids (users or a security group allowed to sign in)
 terraform -chdir=infra/bootstrap init
-terraform -chdir=infra/bootstrap apply            # optional: -var 'allowed_ip_addresses=["<your IP>"]'
-terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl
-
-# 2. Build the application package (code + migrations + Linux wheels) → dist/app.zip
-./scripts/build_package.sh
-
-# 3. Configure
-cd infra
-cp terraform.tfvars.example terraform.tfvars
-#    set subscription_id, deployer_ip_addresses (curl -s https://ifconfig.me)
-#    and app_user_object_ids (the Entra ID users or security group allowed to sign in)
-
-# 4. Deploy infrastructure + application
-terraform init -backend-config=backend.hcl
-terraform apply
+terraform -chdir=infra/bootstrap apply
+terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl   # for local runs
+terraform -chdir=infra/bootstrap output -raw github_variables_commands             # see step 2
 ```
 
-`terraform apply` uploads `dist/app.zip` to private Blob Storage and points the web app at it
-(`WEBSITE_RUN_FROM_PACKAGE` with the managed identity). On start-up the app applies any pending
-database migrations, then starts the web server. The package name is its content hash, so to
-**deploy a code change** just rebuild and re-apply: `./scripts/build_package.sh && terraform -chdir=infra apply`.
+The bootstrap's own state holds no secrets and can stay local (keep it safe, or migrate it into the state
+account afterwards).
 
-**Why `deployer_ip_addresses`?** Terraform has to write the app package to Blob Storage and secrets to
-Key Vault. Those two firewalls default to *deny* and allow only the listed IPs (plus the private
-endpoints). If you run Terraform from inside the VNet (a self-hosted CI runner or the jumpbox), leave
-the list empty and both services have public network access fully disabled. The web app and database
-never have a public endpoint either way.
+### 2. Configure GitHub (once)
+
+1. **Repository variables.** Run the `gh variable set …` commands printed above (or add them under
+   *Settings → Secrets and variables → Actions → Variables*): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+   `AZURE_SUBSCRIPTION_ID`, `TFSTATE_RESOURCE_GROUP`, `TFSTATE_STORAGE_ACCOUNT`, `PROJECT`,
+   `ENVIRONMENT_NAME`, `ENTRA_APP_CLIENT_ID`. None of these are secrets: Azure sign-in uses OIDC
+   federation, so no Azure password or key is stored in GitHub.
+2. **Secret `RUNNER_ADMIN_TOKEN`.** A fine-grained personal access token for this repository only with
+   *Administration: Read and write*. It is used only to request short-lived runner registration tokens.
+3. **Environment `production`** (*Settings → Environments*). Add yourself as a **required reviewer** and
+   limit deployment branches to `main`. The Azure identity only trusts jobs running in this environment.
+4. **Protect the self-hosted runners.** They sit inside the private network, so never let untrusted code
+   run on them: keep the repository **private**, or at least set *Settings → Actions → General → Fork pull
+   request workflows* to require approval for all outside collaborators. The workflows here never run
+   self-hosted jobs for pull requests.
+
+### 3. Run the workflows
+
+* **Infrastructure** (`.github/workflows/infrastructure.yml`) – on push to `main` touching `infra/`, or run
+  it manually (*Actions → Infrastructure → Run workflow*; untick *apply* for a plan only).
+  1. `runners` (GitHub-hosted): plans/applies `infra/runners` and waits for the runners to come online.
+  2. `platform` (on the private runners): plans/applies `infra`. Because it runs inside the network,
+     Storage and Key Vault keep public access fully disabled.
+  3. `app`: calls the app deployment workflow.
+
+  The **first run must be an apply**: the private runners don't exist until it has run once.
+* **Deploy app** (`.github/workflows/deploy-app.yml`) – on push to `main` touching `app/` or `scripts/`, or
+  manually. It runs the tests and builds the package on a GitHub-hosted runner, then deploys it from a
+  private runner. The version shown by `/healthz` is the commit it was built from.
+
+Each job that uses the `production` environment waits for your approval.
+
+**Rolling back the app:** re-run the *Deploy app* workflow for an earlier commit, or use the
+`az webapp config appsettings set … WEBSITE_RUN_FROM_PACKAGE=…` command the deploy script prints when a
+deployment fails (every package stays in the `app-packages` container). Database migrations are not
+rolled back automatically.
+
+### Deploying from your machine instead
+
+Set `deployer_ip_addresses` to your public IP (`curl -s https://ifconfig.me`) so the Storage and Key
+Vault firewalls let you in, then:
+
+```bash
+cd infra
+cp terraform.tfvars.example terraform.tfvars   # subscription_id, entra_app_client_id, deployer_ip_addresses
+terraform init -backend-config=backend.hcl
+terraform apply
+cd ..
+./scripts/build_package.sh && ./scripts/deploy_app.sh dist/app.zip
+```
+
+`deploy_app.sh` needs `az login` with *Storage Blob Data Contributor* on the storage account, and must be
+able to reach the web app's private endpoint for its health check (from the VNet or a peered network;
+otherwise set `SKIP_HEALTH_CHECK=1`).
 
 ### Terraform state
 
@@ -111,14 +160,18 @@ State is kept in the Azure Storage account created by `infra/bootstrap`, because
 secrets (database and jumpbox passwords). That account is encrypted (including infrastructure
 encryption), geo-zone-redundant, **accepts Entra ID sign-in only** (shared keys disabled), keeps every
 version of the state with 30-day soft delete, and carries a delete lock. Terraform takes a blob lease
-while it runs, so two people can't apply at the same time. To let a colleague or a CI identity run
-Terraform, add their object ID to `state_admin_object_ids` in the bootstrap and re-apply it. The
-bootstrap's own state holds no secrets and can stay local. Role assignments take a minute or two to
-apply: if the first `terraform init` gets a 403, wait and retry.
+while it runs, so two runs can't apply at the same time. The platform and runner stacks use separate
+state files (`assetmgmt.tfstate`, `assetmgmt-runners.tfstate`). The GitHub identity already has access;
+to let a colleague run Terraform, add their object ID to `state_admin_object_ids` in the bootstrap and
+re-apply it. Role assignments take a minute or two to apply: if the first `terraform init` gets a 403,
+wait and retry.
 
-**Moving existing local state** (if you deployed before this change): run step 1, then
-`terraform -chdir=infra init -backend-config=backend.hcl -migrate-state`, answer `yes`, and delete
-`infra/terraform.tfstate*` once `terraform -chdir=infra plan` shows no unexpected changes.
+**Moving existing local state** (if you deployed before this change): run the bootstrap, then
+`terraform -chdir=infra init -backend-config=backend.hcl -migrate-state`, and delete
+`infra/terraform.tfstate*` once `terraform -chdir=infra plan` shows no unexpected changes. The resource
+group is now created by the bootstrap, so first move it out of the platform state:
+`terraform -chdir=infra state rm azurerm_resource_group.main`, then
+`terraform -chdir=infra/bootstrap import azurerm_resource_group.platform /subscriptions/<id>/resourceGroups/rg-assetmgmt-prod`.
 
 ## Use it
 
@@ -131,17 +184,20 @@ apply: if the first `terraform init` gets a 403, wait and retry.
 
 ### Who can sign in
 
-Only the users and groups in `app_user_object_ids` (assigned to the *Asset Management (prod)* enterprise
-application). To add or remove people, change that list and re-apply, or manage **Users and groups** on
+Only the users and groups in `app_user_object_ids` in `infra/bootstrap` (assigned to the *Asset Management
+(prod)* enterprise application). To add or remove people, change that list and re-apply the bootstrap, or manage **Users and groups** on
 the enterprise application in the Entra admin center (using a security group means membership changes need
-no Terraform run). Set `restrict_to_assigned_users = false` to let anyone in your tenant in, or
-`enable_entra_auth = false` to turn sign-in off. Sign-in is on by default, and the plan fails its
+no Terraform run). Set `restrict_to_assigned_users = false` (bootstrap) to let anyone in your tenant in, or
+`enable_entra_auth = false` (both stacks; in GitHub, leave `ENTRA_APP_CLIENT_ID` empty) to turn sign-in off. Sign-in is on by default, and the plan fails its
 `someone_can_sign_in` check if sign-in is restricted but nobody is assigned.
 
 For access from your office/VPN instead of the jumpbox, set `hub_vnet_id` (and `use_hub_gateway`) to
-peer with your hub network; the private DNS zones are linked to the hub too. Create the reverse
-hub→spoke peering in the hub, and make sure on-premises DNS forwards `azurewebsites.net` to Azure DNS
-(e.g. via a Private DNS Resolver in the hub). You can then set `enable_jumpbox = false`.
+peer with your hub network; the private DNS zones are linked to the hub too. Terraform creates the
+hub→spoke peering as well (set `manage_hub_peering = false` if your network team owns the hub), and
+make sure on-premises DNS forwards `azurewebsites.net` to Azure DNS (e.g. via a Private DNS Resolver in
+the hub). You can then set `enable_jumpbox = false`. Note that the Infrastructure workflow uses this
+setting to peer with the runner VNet; to use a corporate hub as well, place the runners in (or peer
+them with) that hub.
 
 ## Run locally
 
@@ -191,11 +247,13 @@ Back up before destructive changes: PostgreSQL Flexible Server keeps automatic p
 
 ```
 app/            Flask application (models, valuation, routes, templates), migrations/, migrate.py, tests
-scripts/        build_package.sh – builds dist/app.zip for App Service
+scripts/        build_package.sh – builds dist/app.zip; deploy_app.sh – uploads it and waits for /healthz
 infra/          Terraform: network, DNS, PostgreSQL, Storage, Key Vault, App Service, Entra ID sign-in,
                 Bastion/jumpbox; tests/ plans it against mocked providers (terraform test)
-infra/bootstrap One-time Terraform state storage account
-.github/        CI: tests, package build, terraform fmt/validate/test
+infra/bootstrap One-time: state storage, resource groups, Entra app registration, GitHub OIDC identity
+infra/runners   Private VNet with self-hosted GitHub Actions runners
+.github/        ci.yml (tests, package, terraform fmt/validate/test, shellcheck),
+                infrastructure.yml and deploy-app.yml (deployment)
 ```
 
 ## Notes and next steps

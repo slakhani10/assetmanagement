@@ -66,7 +66,7 @@ def test_full_flow(client, app):
 
     assert client.get("/").status_code == 200
     assert client.get("/reports/portfolio-rent-roll").status_code == 200
-    assert client.get("/healthz").json == {"status": "ok"}
+    assert client.get("/healthz").json == {"status": "ok", "version": "dev"}
 
     client.post(f"/properties/{pid}/delete")
     with app.app_context():

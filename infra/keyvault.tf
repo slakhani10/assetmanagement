@@ -1,7 +1,7 @@
 resource "azurerm_key_vault" "main" {
   name                          = "kv${local.compact}"
-  location                      = azurerm_resource_group.main.location
-  resource_group_name           = azurerm_resource_group.main.name
+  location                      = data.azurerm_resource_group.main.location
+  resource_group_name           = data.azurerm_resource_group.main.name
   tenant_id                     = data.azurerm_client_config.current.tenant_id
   sku_name                      = "standard"
   rbac_authorization_enabled    = true
@@ -19,8 +19,8 @@ resource "azurerm_key_vault" "main" {
 
 resource "azurerm_private_endpoint" "vault" {
   name                          = "pe-${local.name}-vault"
-  location                      = azurerm_resource_group.main.location
-  resource_group_name           = azurerm_resource_group.main.name
+  location                      = data.azurerm_resource_group.main.location
+  resource_group_name           = data.azurerm_resource_group.main.name
   subnet_id                     = azurerm_subnet.private_endpoints.id
   custom_network_interface_name = "nic-pe-${local.name}-vault"
   tags                          = local.tags
