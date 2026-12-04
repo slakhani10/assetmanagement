@@ -50,7 +50,7 @@
   <p class="muted small">Saving a month that already exists updates it.</p>
   {% if suite.payments %}
   <table class="grid">
-    <thead><tr><th>Month</th><th class="num">Due</th><th class="num">Paid</th><th class="num">Balance</th><th>Paid on</th><th>Status</th><th>Notes</th><th></th></tr></thead>
+    <thead><tr><th>Month</th><th class="num">Due</th><th class="num">Paid</th><th class="num">Balance</th><th>Paid on</th><th>Status</th><th>Notes</th><th>Updated by</th><th></th></tr></thead>
     <tbody>
     {% for p in suite.payments %}
       <tr>
@@ -61,6 +61,7 @@
         <td>{{ p.paid_on|dt }}</td>
         <td><span class="badge badge-{{ p.status|lower }}">{{ p.status }}</span></td>
         <td>{{ p.notes or '' }}</td>
+        <td class="muted">{{ p.updated_by or '—' }}</td>
         <td>
           <form method="post" action="{{ url_for('main.payment_delete', payment_id=p.id) }}" onsubmit="return confirm('Remove this rent record?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -87,7 +88,7 @@
   </form>
   {% if suite.documents %}
   <table class="grid">
-    <thead><tr><th>Type</th><th>File</th><th>Description</th><th class="num">Size</th><th>Uploaded</th><th></th></tr></thead>
+    <thead><tr><th>Type</th><th>File</th><th>Description</th><th class="num">Size</th><th>Uploaded</th><th>By</th><th></th></tr></thead>
     <tbody>
     {% for d in suite.documents %}
       <tr>
@@ -98,6 +99,7 @@
         <td>{{ d.description or '' }}</td>
         <td class="num">{{ '%.1f'|format((d.size_bytes or 0) / 1024) }} KB</td>
         <td>{{ d.uploaded_at|dt }}</td>
+        <td class="muted">{{ d.uploaded_by or '—' }}</td>
         <td>
           <form method="post" action="{{ url_for('main.document_delete', document_id=d.id) }}" onsubmit="return confirm('Delete this document?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

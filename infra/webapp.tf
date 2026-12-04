@@ -8,7 +8,7 @@ resource "azurerm_service_plan" "main" {
 }
 
 resource "azurerm_linux_web_app" "main" {
-  name                = "app-${local.name}-${local.suffix}"
+  name                = local.web_app_name
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   service_plan_id     = azurerm_service_plan.main.id
@@ -38,14 +38,15 @@ resource "azurerm_linux_web_app" "main" {
     http2_enabled                     = true
     health_check_path                 = "/healthz"
     health_check_eviction_time_in_min = 5
-    app_command_line                  = "python -m gunicorn --preload --bind=0.0.0.0:8000 --workers 3 --timeout 120 --access-logfile - --error-logfile - wsgi:app"
+    # Apply database migrations (serialised across instances), then start the web server.
+    app_command_line = "python migrate.py && python -m gunicorn --preload --bind=0.0.0.0:8000 --workers 3 --timeout 120 --access-logfile - --error-logfile - wsgi:app"
 
     application_stack {
       python_version = var.python_version
     }
   }
 
-  app_settings = {
+  app_settings = merge({
     # Code: a pre-built zip in private Blob Storage, fetched with the managed identity.
     WEBSITE_RUN_FROM_PACKAGE                     = azurerm_storage_blob.app_package.url
     WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID = azurerm_user_assigned_identity.app.id
@@ -62,6 +63,34 @@ resource "azurerm_linux_web_app" "main" {
     AZURE_STORAGE_ACCOUNT_URL = azurerm_storage_account.main.primary_blob_endpoint
     AZURE_STORAGE_CONTAINER   = azurerm_storage_container.documents.name
     MAX_UPLOAD_MB             = "50"
+    }, var.enable_entra_auth ? {
+    # Sign-in uses the managed identity as a federated credential instead of a client secret.
+    OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID = azurerm_user_assigned_identity.app.client_id
+  } : {})
+
+  # Microsoft Entra ID sign-in in front of every page (App Service Authentication / "Easy Auth").
+  dynamic "auth_settings_v2" {
+    for_each = var.enable_entra_auth ? [1] : []
+    content {
+      auth_enabled           = true
+      require_authentication = true
+      require_https          = true
+      unauthenticated_action = "RedirectToLoginPage"
+      default_provider       = "azureactivedirectory"
+      excluded_paths         = ["/healthz"] # platform health probe
+
+      active_directory_v2 {
+        client_id                  = azuread_application.web[0].client_id
+        tenant_auth_endpoint       = "https://login.microsoftonline.com/${data.azurerm_client_config.current.tenant_id}/v2.0"
+        client_secret_setting_name = "OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID"
+        allowed_audiences          = ["api://${azuread_application.web[0].client_id}", azuread_application.web[0].client_id]
+      }
+
+      login {
+        token_store_enabled = true
+        logout_endpoint     = "/.auth/logout"
+      }
+    }
   }
 
   logs {
@@ -82,6 +111,7 @@ resource "azurerm_linux_web_app" "main" {
     azurerm_private_endpoint.vault,
     azurerm_subnet_nat_gateway_association.app_integration,
     azurerm_postgresql_flexible_server_database.app,
+    azuread_application_federated_identity_credential.web_app,
   ]
 }
 

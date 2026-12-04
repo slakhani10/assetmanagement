@@ -9,9 +9,10 @@ build/
 *.db
 .pytest_cache/
 # Terraform
-infra/.terraform/
-infra/*.tfstate
-infra/*.tfstate.*
+.terraform/
+*.tfstate
+*.tfstate.*
+infra/backend.hcl
 infra/.terraform.lock.hcl.bak
 infra/terraform.tfvars
 infra/*.tfplan

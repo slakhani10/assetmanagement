@@ -165,3 +165,29 @@ variable "jumpbox_admin_username" {
   type        = string
   default     = "azureadmin"
 }
+
+# ----------------------------------------------------------------- sign-in (Microsoft Entra ID)
+
+variable "enable_entra_auth" {
+  description = <<-EOT
+    Require Microsoft Entra ID sign-in for the whole site (App Service Authentication). Terraform creates
+    the app registration, so whoever runs it needs permission to create app registrations in the tenant.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "app_user_object_ids" {
+  description = <<-EOT
+    Object IDs of the Entra ID users and/or security groups allowed to use the app (a group is easiest).
+    With restrict_to_assigned_users = true, nobody else in the tenant can sign in.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
+variable "restrict_to_assigned_users" {
+  description = "Only users/groups in app_user_object_ids may sign in. When false, anyone in your tenant can."
+  type        = bool
+  default     = true
+}

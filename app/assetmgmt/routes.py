@@ -34,6 +34,20 @@ def _store():
     return current_app.extensions["document_store"]
 
 
+def current_user() -> str | None:
+    """Signed-in user's name from App Service Authentication (Easy Auth).
+
+    App Service sets this header itself after Microsoft Entra ID sign-in and strips any copy
+    sent by the client, so it can be trusted when authentication is enabled on the site.
+    """
+    return request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME") or None
+
+
+@bp.app_context_processor
+def inject_user():
+    return {"current_user": current_user()}
+
+
 def _decimal(field: str, label: str, *, required=False, default=None, minimum=Decimal("0")) -> Decimal | None:
     raw = (request.form.get(field) or "").replace(",", "").replace("$", "").strip()
     if not raw:
@@ -326,6 +340,7 @@ def payment_save(suite_id):
     record.amount_paid = paid
     record.paid_on = paid_on or (date.today() if paid else None)
     record.notes = (request.form.get("notes") or "").strip() or None
+    record.updated_by = current_user()
     db.session.commit()
     flash(f"Rent for {period:%B %Y} saved.", "success")
     return redirect(url_for("main.suite_detail", suite_id=suite.id))
@@ -374,6 +389,7 @@ def document_upload(suite_id):
         db.session.add(LeaseDocument(
             suite=suite, doc_type=doc_type, original_filename=f.filename[:255], blob_name=blob_name,
             content_type=content_type, size_bytes=len(data), description=description,
+            uploaded_by=current_user(),
         ))
         uploaded += 1
     db.session.commit()

@@ -13,6 +13,9 @@
       <a href="{{ url_for('main.dashboard') }}">Portfolio</a>
       <a href="{{ url_for('main.portfolio_rent_roll') }}">Portfolio report</a>
       <a class="btn btn-small" href="{{ url_for('main.property_new') }}">+ Add property</a>
+      {% if current_user %}
+        <span class="user">{{ current_user }} · <a href="/.auth/logout">Sign out</a></span>
+      {% endif %}
     </nav>
   </header>
   <main class="container">

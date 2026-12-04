@@ -13,7 +13,7 @@ resource "azurerm_storage_account" "main" {
   shared_access_key_enabled       = false
   allow_nested_items_to_be_public = false
   default_to_oauth_authentication = true
-  public_network_access_enabled   = local.has_deployer_ips
+  public_network_access           = local.has_deployer_ips ? "Enabled" : "Disabled"
   tags                            = local.tags
 
   network_rules {

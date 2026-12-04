@@ -13,6 +13,10 @@ locals {
   compact          = substr("${var.project}${var.environment}${local.suffix}", 0, 22)
   has_deployer_ips = length(var.deployer_ip_addresses) > 0
 
+  # Known before the web app exists, so the Entra ID app registration can use it as a redirect URI.
+  web_app_name     = "app-${local.name}-${local.suffix}"
+  web_app_hostname = "${local.web_app_name}.azurewebsites.net"
+
   tags = merge({
     application = "real-estate-asset-management"
     environment = var.environment

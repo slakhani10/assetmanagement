@@ -53,3 +53,13 @@ output "jumpbox_admin_password" {
   value     = var.enable_jumpbox ? random_password.jumpbox[0].result : null
   sensitive = true
 }
+
+output "entra_app_client_id" {
+  description = "Client ID of the Entra ID app registration used for sign-in (Entra admin center → App registrations)."
+  value       = var.enable_entra_auth ? azuread_application.web[0].client_id : null
+}
+
+output "entra_enterprise_app_object_id" {
+  description = "Enterprise application (service principal) to which users/groups are assigned."
+  value       = var.enable_entra_auth ? azuread_service_principal.web[0].object_id : null
+}

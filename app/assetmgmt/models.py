@@ -5,8 +5,18 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import MetaData
 
-db = SQLAlchemy()
+# Deterministic constraint names so Alembic migrations can alter/drop them on any database.
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+db = SQLAlchemy(metadata=MetaData(naming_convention=NAMING_CONVENTION))
 
 ZERO = Decimal("0.00")
 
@@ -138,6 +148,7 @@ class RentPayment(db.Model):
     amount_paid = db.Column(db.Numeric(14, 2), nullable=False, default=ZERO)
     paid_on = db.Column(db.Date)
     notes = db.Column(db.String(500))
+    updated_by = db.Column(db.String(255))  # signed-in user (Entra ID) who last saved this record
 
     suite = db.relationship("Suite", back_populates="payments")
 
@@ -168,5 +179,6 @@ class LeaseDocument(db.Model):
     size_bytes = db.Column(db.Integer)
     description = db.Column(db.String(500))
     uploaded_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    uploaded_by = db.Column(db.String(255))  # signed-in user (Entra ID) who uploaded the file
 
     suite = db.relationship("Suite", back_populates="documents")

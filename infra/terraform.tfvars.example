@@ -9,6 +9,11 @@ environment     = "prod"
 # Leave empty if Terraform runs from inside the VNet.
 deployer_ip_addresses = ["203.0.113.10"]
 
+# Sign-in with Microsoft Entra ID. List the users or (easier) a security group allowed to use the app.
+# Find an object ID with: az ad group show --group "Asset Managers" --query id -o tsv
+enable_entra_auth   = true
+app_user_object_ids = ["00000000-0000-0000-0000-000000000000"]
+
 # Access to the private site:
 enable_jumpbox = true           # Bastion + Windows jumpbox (browse with Edge)
 # hub_vnet_id   = "/subscriptions/.../resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub"

@@ -6,12 +6,15 @@ from decimal import Decimal
 from pathlib import Path
 
 from flask import Flask
+from flask_migrate import Migrate
 from flask_wtf.csrf import CSRFProtect
 
 from .models import db
 from .storage import build_store
 
 csrf = CSRFProtect()
+migrate = Migrate()
+MIGRATIONS_DIR = str(Path(__file__).resolve().parent.parent / "migrations")
 
 
 def _database_url() -> str:
@@ -47,6 +50,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config.update(test_config)
 
     db.init_app(app)
+    # render_as_batch lets the same migrations alter tables on SQLite (local dev) as well as PostgreSQL.
+    migrate.init_app(app, db, directory=MIGRATIONS_DIR, render_as_batch=True, compare_type=True)
     csrf.init_app(app)
     app.extensions["document_store"] = build_store(app.config)
 
@@ -71,7 +76,5 @@ def create_app(test_config: dict | None = None) -> Flask:
     def dt(value, fmt="%m/%d/%Y"):
         return value.strftime(fmt) if value else "—"
 
-    with app.app_context():
-        db.create_all()
-
+    # The schema is managed by Alembic migrations (see migrate.py), not created here.
     return app

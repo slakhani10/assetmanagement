@@ -81,3 +81,8 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false
       - run: terraform validate
+      # Plans the configuration against mocked providers and checks its security settings.
+      - run: terraform test
+      - name: Validate state bootstrap
+        working-directory: infra/bootstrap
+        run: terraform init -backend=false && terraform validate

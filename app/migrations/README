@@ -1,0 +1,7 @@
+Alembic migrations (via Flask-Migrate).
+
+Apply:    python migrate.py                      (what App Service runs at startup)
+          flask --app wsgi db upgrade            (plain Alembic, no lock)
+Create:   change models.py, then
+          flask --app wsgi db migrate --rev-id 0003 -m "describe the change"
+          and review the generated file in versions/ before committing.

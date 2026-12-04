@@ -24,8 +24,8 @@ python3 -m pip install \
   --only-binary=:all: \
   --upgrade
 
-cp "$ROOT/app/wsgi.py" "$BUILD/"
-cp -r "$ROOT/app/assetmgmt" "$BUILD/"
+cp "$ROOT/app/wsgi.py" "$ROOT/app/migrate.py" "$BUILD/"
+cp -r "$ROOT/app/assetmgmt" "$ROOT/app/migrations" "$BUILD/"
 find "$BUILD" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 rm -f "$DIST/app.zip"

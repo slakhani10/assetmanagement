@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
+    azuread = {
+      source  = "hashicorp/azuread"
+      version = "~> 3.0"
+    }
     random = {
       source  = "hashicorp/random"
       version = "~> 3.6"
@@ -16,14 +20,10 @@ terraform {
     }
   }
 
-  # Recommended: keep state in a remote, access-controlled backend, e.g.
-  # backend "azurerm" {
-  #   resource_group_name  = "rg-tfstate"
-  #   storage_account_name = "sttfstate<unique>"
-  #   container_name       = "tfstate"
-  #   key                  = "assetmgmt.tfstate"
-  #   use_azuread_auth     = true
-  # }
+  # State lives in Azure Storage (it contains generated passwords). Create the account once with
+  # infra/bootstrap, save its output as backend.hcl, then: terraform init -backend-config=backend.hcl
+  # State is encrypted at rest, versioned, accessed with Entra ID only and locked during runs.
+  backend "azurerm" {}
 }
 
 provider "azurerm" {
