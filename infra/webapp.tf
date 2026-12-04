@@ -1,0 +1,147 @@
+resource "azurerm_service_plan" "main" {
+  name                = "asp-${local.name}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  os_type             = "Linux"
+  sku_name            = var.app_service_sku
+  tags                = local.tags
+}
+
+resource "azurerm_linux_web_app" "main" {
+  name                = "app-${local.name}-${local.suffix}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  service_plan_id     = azurerm_service_plan.main.id
+  https_only          = true
+  tags                = local.tags
+
+  # Private only: no public inbound; reachable through the private endpoint below.
+  public_network_access_enabled = false
+  # Outbound: all traffic goes into the VNet (Postgres, Blob, Key Vault private endpoints; NAT for internet).
+  virtual_network_subnet_id = azurerm_subnet.app_integration.id
+
+  ftp_publish_basic_authentication_enabled       = false
+  webdeploy_publish_basic_authentication_enabled = false
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
+  }
+  key_vault_reference_identity_id = azurerm_user_assigned_identity.app.id
+
+  site_config {
+    always_on                         = true
+    vnet_route_all_enabled            = true
+    ftps_state                        = "Disabled"
+    minimum_tls_version               = "1.2"
+    scm_minimum_tls_version           = "1.2"
+    http2_enabled                     = true
+    health_check_path                 = "/healthz"
+    health_check_eviction_time_in_min = 5
+    app_command_line                  = "python -m gunicorn --preload --bind=0.0.0.0:8000 --workers 3 --timeout 120 --access-logfile - --error-logfile - wsgi:app"
+
+    application_stack {
+      python_version = var.python_version
+    }
+  }
+
+  app_settings = {
+    # Code: a pre-built zip in private Blob Storage, fetched with the managed identity.
+    WEBSITE_RUN_FROM_PACKAGE                     = azurerm_storage_blob.app_package.url
+    WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID = azurerm_user_assigned_identity.app.id
+    SCM_DO_BUILD_DURING_DEPLOYMENT               = "false"
+    ENABLE_ORYX_BUILD                            = "false"
+    PYTHONPATH                                   = "/home/site/wwwroot/packages"
+    WEBSITES_PORT                                = "8000"
+
+    # Secrets are Key Vault references resolved by the platform over the private endpoint.
+    DATABASE_URL = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.database_url.versionless_id})"
+    SECRET_KEY   = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.flask_secret.versionless_id})"
+
+    AZURE_CLIENT_ID           = azurerm_user_assigned_identity.app.client_id
+    AZURE_STORAGE_ACCOUNT_URL = azurerm_storage_account.main.primary_blob_endpoint
+    AZURE_STORAGE_CONTAINER   = azurerm_storage_container.documents.name
+    MAX_UPLOAD_MB             = "50"
+  }
+
+  logs {
+    detailed_error_messages = true
+    failed_request_tracing  = false
+    http_logs {
+      file_system {
+        retention_in_days = 7
+        retention_in_mb   = 35
+      }
+    }
+  }
+
+  depends_on = [
+    azurerm_role_assignment.app_blob,
+    azurerm_role_assignment.app_kv,
+    azurerm_private_endpoint.blob,
+    azurerm_private_endpoint.vault,
+    azurerm_subnet_nat_gateway_association.app_integration,
+    azurerm_postgresql_flexible_server_database.app,
+  ]
+}
+
+resource "azurerm_private_endpoint" "webapp" {
+  name                          = "pe-${local.name}-web"
+  location                      = azurerm_resource_group.main.location
+  resource_group_name           = azurerm_resource_group.main.name
+  subnet_id                     = azurerm_subnet.private_endpoints.id
+  custom_network_interface_name = "nic-pe-${local.name}-web"
+  tags                          = local.tags
+
+  private_service_connection {
+    name                           = "sites"
+    private_connection_resource_id = azurerm_linux_web_app.main.id
+    subresource_names              = ["sites"]
+    is_manual_connection           = false
+  }
+
+  # Registers both <app>.privatelink.azurewebsites.net and the scm (Kudu) record.
+  private_dns_zone_group {
+    name                 = "webapp"
+    private_dns_zone_ids = [azurerm_private_dns_zone.zones["webapp"].id]
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "webapp" {
+  name                       = "to-log-analytics"
+  target_resource_id         = azurerm_linux_web_app.main.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+
+  enabled_log { category = "AppServiceHTTPLogs" }
+  enabled_log { category = "AppServiceConsoleLogs" }
+  enabled_log { category = "AppServiceAppLogs" }
+  enabled_log { category = "AppServicePlatformLogs" }
+
+  enabled_metric {
+    category = "AllMetrics"
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "postgres" {
+  name                       = "to-log-analytics"
+  target_resource_id         = azurerm_postgresql_flexible_server.main.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+
+  enabled_log { category = "PostgreSQLLogs" }
+
+  enabled_metric {
+    category = "AllMetrics"
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "keyvault" {
+  name                       = "to-log-analytics"
+  target_resource_id         = azurerm_key_vault.main.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+
+  enabled_log { category = "AuditEvent" }
+
+  enabled_metric {
+    category = "AllMetrics"
+  }
+}

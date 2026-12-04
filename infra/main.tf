@@ -1,0 +1,45 @@
+data "azurerm_client_config" "current" {}
+
+resource "random_string" "suffix" {
+  length  = 5
+  upper   = false
+  special = false
+}
+
+locals {
+  name   = "${var.project}-${var.environment}"
+  suffix = random_string.suffix.result
+  # Globally unique, alphanumeric-only names (storage accounts, key vaults).
+  compact          = substr("${var.project}${var.environment}${local.suffix}", 0, 22)
+  has_deployer_ips = length(var.deployer_ip_addresses) > 0
+
+  tags = merge({
+    application = "real-estate-asset-management"
+    environment = var.environment
+    managed-by  = "terraform"
+  }, var.tags)
+}
+
+resource "azurerm_resource_group" "main" {
+  name     = "rg-${local.name}"
+  location = var.location
+  tags     = local.tags
+}
+
+# Identity used by the web app for Key Vault references, Blob Storage (lease documents and
+# the run-from-package zip). No keys or connection strings with secrets are stored in app settings.
+resource "azurerm_user_assigned_identity" "app" {
+  name                = "id-${local.name}-app"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  tags                = local.tags
+}
+
+resource "azurerm_log_analytics_workspace" "main" {
+  name                = "log-${local.name}-${local.suffix}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  tags                = local.tags
+}

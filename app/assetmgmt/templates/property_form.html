@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit property' if prop.id else 'Add property' }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ url_for('main.dashboard') }}">Portfolio</a>{% if prop.id %} / <a href="{{ url_for('main.property_detail', property_id=prop.id) }}">{{ prop.display_name }}</a>{% endif %}</p>
+<h1>{{ 'Edit property' if prop.id else 'Add a property' }}</h1>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label class="wide">Property address *
+    <input name="address" required autofocus value="{{ request.form.address or prop.address or '' }}"
+           placeholder="123 Main Street, Springfield, IL 62701">
+  </label>
+  <label class="wide">Property name <span class="muted">(optional)</span>
+    <input name="name" value="{{ request.form.name or prop.name or '' }}" placeholder="Main Street Plaza">
+  </label>
+  <label>Annual property taxes paid ($)
+    <input name="annual_property_taxes" inputmode="decimal" value="{{ request.form.annual_property_taxes or ('%.2f'|format(prop.annual_property_taxes or 0)) }}">
+  </label>
+  <label>Cap rate (%)
+    <input name="cap_rate" inputmode="decimal" value="{{ request.form.cap_rate or ('%g'|format((prop.cap_rate or 0.08) * 100)) }}">
+  </label>
+  <label>Maintenance &amp; insurance (%)
+    <input name="expense_rate" inputmode="decimal" value="{{ request.form.expense_rate or ('%g'|format((prop.expense_rate or 0.01) * 100)) }}">
+  </label>
+  <label>Maintenance &amp; insurance applied to
+    {% set basis = request.form.expense_basis or prop.expense_basis %}
+    <select name="expense_basis">
+      {% for key, label in basis_choices.items() %}
+        <option value="{{ key }}" {{ 'selected' if key == basis }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="wide">Notes
+    <textarea name="notes" rows="3">{{ request.form.notes or prop.notes or '' }}</textarea>
+  </label>
+  <div class="actions wide">
+    <button class="btn" type="submit">Save property</button>
+    <a href="{{ url_for('main.property_detail', property_id=prop.id) if prop.id else url_for('main.dashboard') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

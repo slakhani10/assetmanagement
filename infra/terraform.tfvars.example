@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars and adjust.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "eastus2"
+project         = "assetmgmt"
+environment     = "prod"
+
+# Public IP of the machine running `terraform apply` (find it with: curl -s https://ifconfig.me).
+# Needed so Terraform can upload the app package and write Key Vault secrets.
+# Leave empty if Terraform runs from inside the VNet.
+deployer_ip_addresses = ["203.0.113.10"]
+
+# Access to the private site:
+enable_jumpbox = true           # Bastion + Windows jumpbox (browse with Edge)
+# hub_vnet_id   = "/subscriptions/.../resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub"
+# use_hub_gateway = true
+
+app_service_sku = "P0v3"
+postgres_sku    = "B_Standard_B1ms"   # e.g. GP_Standard_D2ds_v5 for production load
+
+tags = {
+  owner = "asset-management"
+}

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Suite {{ suite.suite_number }} · {{ prop.display_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ url_for('main.dashboard') }}">Portfolio</a> /
+  <a href="{{ url_for('main.property_detail', property_id=prop.id) }}">{{ prop.display_name }}</a> / Suite {{ suite.suite_number }}</p>
+<div class="page-head">
+  <div>
+    <h1>Suite {{ suite.suite_number }} <span class="badge badge-{{ suite.status }}">{{ suite.status|title }}</span></h1>
+    <p class="muted">{{ suite.tenant_name or 'No tenant' }}</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="{{ url_for('main.suite_edit', suite_id=suite.id) }}">Edit suite</a>
+    <form method="post" action="{{ url_for('main.suite_delete', suite_id=suite.id) }}"
+          onsubmit="return confirm('Delete this suite with its rent records and lease documents?');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-danger" type="submit">Delete</button>
+    </form>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Lease</h2>
+  <dl class="facts cols">
+    <dt>Tenant</dt><dd>{{ suite.tenant_name or '—' }}</dd>
+    <dt>Square feet</dt><dd>{{ '{:,}'.format(suite.square_feet) if suite.square_feet else '—' }}</dd>
+    <dt>Lease start</dt><dd>{{ suite.lease_start|dt }}</dd>
+    <dt>Lease end</dt><dd>{{ suite.lease_end|dt }}{% if suite.months_remaining(today) is not none %} <span class="muted">({{ suite.months_remaining(today) }} mo. remaining)</span>{% endif %}</dd>
+    <dt>Monthly rent</dt><dd>{{ suite.monthly_rent|money }}</dd>
+    <dt>Annual rent</dt><dd>{{ (suite.monthly_rent * 12)|money }}</dd>
+    <dt>Rent / SF / yr</dt><dd>{{ suite.rent_per_sf|money if suite.rent_per_sf is not none else '—' }}</dd>
+    <dt>Security deposit</dt><dd>{{ suite.security_deposit|money }}</dd>
+  </dl>
+  {% if suite.notes %}<p class="notes">{{ suite.notes }}</p>{% endif %}
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>Rent ledger</h2>
+    <span>Balance due: <strong class="{{ 'neg' if suite.balance_due > 0 }}">{{ suite.balance_due|money }}</strong></span>
+  </div>
+  <form method="post" action="{{ url_for('main.payment_save', suite_id=suite.id) }}" class="row-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Month <input type="month" name="period" value="{{ this_month }}" required></label>
+    <label>Amount due <input name="amount_due" inputmode="decimal" value="{{ '%.2f'|format(suite.monthly_rent or 0) }}"></label>
+    <label>Amount paid <input name="amount_paid" inputmode="decimal" placeholder="0.00"></label>
+    <label>Paid on <input type="date" name="paid_on"></label>
+    <label class="grow">Notes <input name="notes" maxlength="500"></label>
+    <button class="btn btn-small" type="submit">Save</button>
+  </form>
+  <p class="muted small">Saving a month that already exists updates it.</p>
+  {% if suite.payments %}
+  <table class="grid">
+    <thead><tr><th>Month</th><th class="num">Due</th><th class="num">Paid</th><th class="num">Balance</th><th>Paid on</th><th>Status</th><th>Notes</th><th></th></tr></thead>
+    <tbody>
+    {% for p in suite.payments %}
+      <tr>
+        <td>{{ p.period.strftime('%b %Y') }}</td>
+        <td class="num">{{ p.amount_due|money }}</td>
+        <td class="num">{{ p.amount_paid|money }}</td>
+        <td class="num {{ 'neg' if p.balance > 0 }}">{{ p.balance|money }}</td>
+        <td>{{ p.paid_on|dt }}</td>
+        <td><span class="badge badge-{{ p.status|lower }}">{{ p.status }}</span></td>
+        <td>{{ p.notes or '' }}</td>
+        <td>
+          <form method="post" action="{{ url_for('main.payment_delete', payment_id=p.id) }}" onsubmit="return confirm('Remove this rent record?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link-btn" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Lease documents</h2>
+  <form method="post" action="{{ url_for('main.document_upload', suite_id=suite.id) }}" enctype="multipart/form-data" class="row-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Type
+      <select name="doc_type">{% for t in doc_types %}<option>{{ t }}</option>{% endfor %}</select>
+    </label>
+    <label class="grow">Files <input type="file" name="files" multiple required></label>
+    <label class="grow">Description <input name="description" maxlength="500"></label>
+    <button class="btn btn-small" type="submit">Upload</button>
+  </form>
+  {% if suite.documents %}
+  <table class="grid">
+    <thead><tr><th>Type</th><th>File</th><th>Description</th><th class="num">Size</th><th>Uploaded</th><th></th></tr></thead>
+    <tbody>
+    {% for d in suite.documents %}
+      <tr>
+        <td>{{ d.doc_type }}</td>
+        <td><a href="{{ url_for('main.document_download', document_id=d.id) }}">{{ d.original_filename }}</a>
+          {% if d.content_type in ('application/pdf', 'image/png', 'image/jpeg') %}
+            · <a href="{{ url_for('main.document_download', document_id=d.id, inline=1) }}" target="_blank" rel="noopener">view</a>{% endif %}</td>
+        <td>{{ d.description or '' }}</td>
+        <td class="num">{{ '%.1f'|format((d.size_bytes or 0) / 1024) }} KB</td>
+        <td>{{ d.uploaded_at|dt }}</td>
+        <td>
+          <form method="post" action="{{ url_for('main.document_delete', document_id=d.id) }}" onsubmit="return confirm('Delete this document?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link-btn" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="muted">No documents uploaded yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

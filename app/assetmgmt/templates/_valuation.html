@@ -1,0 +1,17 @@
+<table class="valuation">
+  <tr><td>Gross annual rent (rent roll)</td><td class="num">{{ val.gross_annual_rent|money }}</td></tr>
+  <tr><td>Less: property taxes</td><td class="num">({{ val.property_taxes|money }})</td></tr>
+  <tr><td>Less: maintenance &amp; insurance
+      <span class="muted">({{ val.expense_rate|pct }} of {{ 'gross rent' if val.expense_basis == 'gross_rent' else 'asset value' }})</span></td>
+      <td class="num">({{ val.maintenance_insurance|money }})</td></tr>
+  <tr class="subtotal"><td>Net operating income</td><td class="num">{{ val.net_operating_income|money }}</td></tr>
+  <tr><td>Cap rate</td><td class="num">{{ val.cap_rate|pct }}</td></tr>
+  <tr class="total"><td>Asset value</td><td class="num">{{ val.asset_value|money }}</td></tr>
+</table>
+<p class="muted small">
+  {% if val.expense_basis == 'gross_rent' %}
+    Value = (Rent − Taxes − {{ val.expense_rate|pct }} × Rent) ÷ {{ val.cap_rate|pct }}
+  {% else %}
+    Value = (Rent − Taxes) ÷ ({{ val.cap_rate|pct }} + {{ val.expense_rate|pct }}) — maintenance &amp; insurance is {{ val.expense_rate|pct }} of the resulting value.
+  {% endif %}
+</p>

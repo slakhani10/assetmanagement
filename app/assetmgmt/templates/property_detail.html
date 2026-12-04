@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ prop.display_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ url_for('main.dashboard') }}">Portfolio</a> / {{ prop.display_name }}</p>
+<div class="page-head">
+  <div>
+    <h1>{{ prop.display_name }}</h1>
+    {% if prop.name %}<p class="muted">{{ prop.address }}</p>{% endif %}
+  </div>
+  <div class="head-actions">
+    <a class="btn" href="{{ url_for('main.rent_roll', property_id=prop.id) }}">Rent roll report</a>
+    <a class="btn btn-ghost" href="{{ url_for('main.property_edit', property_id=prop.id) }}">Edit</a>
+    <form method="post" action="{{ url_for('main.property_delete', property_id=prop.id) }}"
+          onsubmit="return confirm('Delete this property, all its suites, rent records and lease documents?');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-danger" type="submit">Delete</button>
+    </form>
+  </div>
+</div>
+
+<div class="two-col">
+  <section class="card">
+    <h2>Valuation</h2>
+    {% include "_valuation.html" %}
+  </section>
+  <section class="card">
+    <h2>Summary</h2>
+    <dl class="facts">
+      <dt>Suites</dt><dd>{{ prop.suites|length }}</dd>
+      <dt>Total SF</dt><dd>{{ '{:,}'.format(prop.total_square_feet) if prop.total_square_feet else '—' }}</dd>
+      <dt>Leased SF</dt><dd>{{ '{:,}'.format(prop.leased_square_feet) if prop.total_square_feet else '—' }}</dd>
+      <dt>Occupancy</dt><dd>{{ prop.occupancy|pct(1) }}</dd>
+      <dt>Gross monthly rent</dt><dd>{{ prop.gross_monthly_rent|money }}</dd>
+      <dt>Outstanding balance</dt><dd>{{ prop.suites|map(attribute='balance_due')|sum|money }}</dd>
+    </dl>
+    <form method="post" action="{{ url_for('main.post_monthly_charges', property_id=prop.id) }}" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Post rent charges for <input type="month" name="period" value="{{ this_month }}" required></label>
+      <button class="btn btn-small" type="submit">Post charges</button>
+    </form>
+    {% if prop.notes %}<p class="notes">{{ prop.notes }}</p>{% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="section-head">
+    <h2>Suites</h2>
+    <a class="btn btn-small" href="{{ url_for('main.suite_new', property_id=prop.id) }}">+ Add suite</a>
+  </div>
+  {% if prop.suites %}
+  <table class="grid">
+    <thead><tr>
+      <th>Suite</th><th>Tenant</th><th>Status</th><th class="num">SF</th><th>Lease term</th>
+      <th class="num">Monthly rent</th><th class="num">Annual rent</th><th class="num">Balance due</th><th class="num">Docs</th>
+    </tr></thead>
+    <tbody>
+    {% for s in prop.suites %}
+      <tr>
+        <td><a href="{{ url_for('main.suite_detail', suite_id=s.id) }}"><strong>{{ s.suite_number }}</strong></a></td>
+        <td>{{ s.tenant_name or '—' }}</td>
+        <td><span class="badge badge-{{ s.status }}">{{ s.status|title }}</span></td>
+        <td class="num">{{ '{:,}'.format(s.square_feet) if s.square_feet else '—' }}</td>
+        <td>{% if s.lease_start or s.lease_end %}{{ s.lease_start|dt }} – {{ s.lease_end|dt }}{% else %}—{% endif %}
+          {% if s.is_leased and s.lease_end and s.lease_end < today %}<span class="badge badge-warn">Expired</span>{% endif %}</td>
+        <td class="num">{{ s.current_monthly_rent|money }}</td>
+        <td class="num">{{ s.annual_rent|money }}</td>
+        <td class="num {{ 'neg' if s.balance_due > 0 }}">{{ s.balance_due|money }}</td>
+        <td class="num">{{ s.documents|length }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr>
+      <td colspan="3">Total</td><td class="num">{{ '{:,}'.format(prop.total_square_feet) if prop.total_square_feet else '—' }}</td><td></td>
+      <td class="num">{{ prop.gross_monthly_rent|money }}</td><td class="num">{{ prop.gross_annual_rent|money }}</td>
+      <td class="num">{{ prop.suites|map(attribute='balance_due')|sum|money }}</td><td></td>
+    </tr></tfoot>
+  </table>
+  {% else %}
+    <p class="muted">No suites yet. Add each leasable suite to build the rent roll.</p>
+  {% endif %}
+</section>
+{% endblock %}

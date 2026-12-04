@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Portfolio rent roll{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Portfolio Rent Roll</h1><p class="muted">As of {{ as_of.strftime('%B %d, %Y') }}</p></div>
+  <div class="head-actions no-print"><button class="btn" onclick="window.print()">Print / PDF</button></div>
+</div>
+{% for p, v in rows %}
+<section class="card report-block">
+  <div class="section-head">
+    <h2><a href="{{ url_for('main.rent_roll', property_id=p.id) }}">{{ p.display_name }}</a></h2>
+    <span>Value <strong>{{ v.asset_value|money }}</strong> · NOI {{ v.net_operating_income|money }} · Cap {{ v.cap_rate|pct }}</span>
+  </div>
+  {% if p.name %}<p class="muted">{{ p.address }}</p>{% endif %}
+  <table class="grid report">
+    <thead><tr><th>Suite</th><th>Tenant</th><th class="num">SF</th><th>Lease end</th><th class="num">Monthly rent</th><th class="num">Annual rent</th></tr></thead>
+    <tbody>
+    {% for s in p.suites %}
+      <tr class="{{ 'vacant' if not s.is_leased }}">
+        <td>{{ s.suite_number }}</td><td>{{ s.tenant_name if s.is_leased else 'VACANT' }}</td>
+        <td class="num">{{ '{:,}'.format(s.square_feet) if s.square_feet else '—' }}</td>
+        <td>{{ s.lease_end|dt if s.is_leased else '—' }}</td>
+        <td class="num">{{ s.current_monthly_rent|money }}</td><td class="num">{{ s.annual_rent|money }}</td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="muted">No suites recorded.</td></tr>{% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4">Total</td><td class="num">{{ p.gross_monthly_rent|money }}</td><td class="num">{{ p.gross_annual_rent|money }}</td></tr></tfoot>
+  </table>
+</section>
+{% else %}
+<p class="muted">No properties yet.</p>
+{% endfor %}
+{% endblock %}

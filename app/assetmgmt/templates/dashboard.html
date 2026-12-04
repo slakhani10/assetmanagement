@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Portfolio{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Portfolio</h1>
+  <a class="btn" href="{{ url_for('main.property_new') }}">+ Add property</a>
+</div>
+
+<section class="stats">
+  <div class="stat"><span class="label">Properties</span><span class="value">{{ rows|length }}</span></div>
+  <div class="stat"><span class="label">Suites</span><span class="value">{{ totals.suites }}</span></div>
+  <div class="stat"><span class="label">Gross annual rent</span><span class="value">{{ totals.annual_rent|money }}</span></div>
+  <div class="stat"><span class="label">Net operating income</span><span class="value">{{ totals.noi|money }}</span></div>
+  <div class="stat accent"><span class="label">Portfolio value</span><span class="value">{{ totals.value|money }}</span></div>
+</section>
+
+{% if rows %}
+<table class="grid">
+  <thead><tr>
+    <th>Property</th><th class="num">Suites</th><th class="num">Occupancy</th><th class="num">Monthly rent</th>
+    <th class="num">Annual rent</th><th class="num">Property taxes</th><th class="num">NOI</th><th class="num">Cap</th><th class="num">Value</th><th></th>
+  </tr></thead>
+  <tbody>
+  {% for p, v in rows %}
+    <tr>
+      <td><a href="{{ url_for('main.property_detail', property_id=p.id) }}"><strong>{{ p.display_name }}</strong></a>
+        {% if p.name %}<div class="muted small">{{ p.address }}</div>{% endif %}</td>
+      <td class="num">{{ p.suites|length }}</td>
+      <td class="num">{{ p.occupancy|pct(1) }}</td>
+      <td class="num">{{ p.gross_monthly_rent|money }}</td>
+      <td class="num">{{ v.gross_annual_rent|money }}</td>
+      <td class="num">{{ v.property_taxes|money }}</td>
+      <td class="num">{{ v.net_operating_income|money }}</td>
+      <td class="num">{{ v.cap_rate|pct }}</td>
+      <td class="num"><strong>{{ v.asset_value|money }}</strong></td>
+      <td><a href="{{ url_for('main.rent_roll', property_id=p.id) }}">Rent roll</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">
+  <p>No properties yet.</p>
+  <a class="btn" href="{{ url_for('main.property_new') }}">Add your first property by address</a>
+</div>
+{% endif %}
+{% endblock %}

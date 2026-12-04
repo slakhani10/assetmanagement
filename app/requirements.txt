@@ -1,0 +1,8 @@
+Flask==3.1.2
+Flask-SQLAlchemy==3.1.1
+Flask-WTF==1.2.2
+SQLAlchemy==2.0.44
+psycopg[binary]==3.2.12
+azure-identity==1.25.1
+azure-storage-blob==12.27.1
+gunicorn==23.0.0
