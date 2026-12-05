@@ -1,12 +1,16 @@
 mock_provider "azurerm" {
   mock_data "azurerm_resource_group" {
     defaults = {
-      id       = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod-runners"
+      id       = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod"
       location = "eastus2"
     }
   }
 }
 mock_provider "tls" {}
+
+variables {
+  resource_group_name = "rg-assetmgmt-prod"
+}
 
 run "private_runners" {
   command = plan

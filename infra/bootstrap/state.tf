@@ -7,16 +7,10 @@ resource "random_string" "suffix" {
   special = false
 }
 
-resource "azurerm_resource_group" "state" {
-  name     = var.state_resource_group_name
-  location = var.location
-  tags     = merge(var.tags, { purpose = "terraform-state" })
-}
-
 resource "azurerm_storage_account" "state" {
   name                              = "sttfstate${random_string.suffix.result}"
-  resource_group_name               = azurerm_resource_group.state.name
-  location                          = azurerm_resource_group.state.location
+  resource_group_name               = data.azurerm_resource_group.main.name
+  location                          = data.azurerm_resource_group.main.location
   account_tier                      = "Standard"
   account_replication_type          = "GZRS"
   account_kind                      = "StorageV2"

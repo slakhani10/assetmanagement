@@ -4,9 +4,21 @@ variable "subscription_id" {
   default     = null
 }
 
-variable "location" {
-  type    = string
-  default = "eastus2"
+variable "resource_group_name" {
+  description = <<-EOT
+    Existing resource group that everything is created in: Terraform state, the GitHub deployment
+    identity, the runners and the platform. Resources use its region.
+  EOT
+  type        = string
+}
+
+variable "register_resource_providers" {
+  description = <<-EOT
+    Register the Azure resource providers the platform needs. Needs subscription-level rights; set to
+    false when you only have rights on the resource group and an admin has registered them for you.
+  EOT
+  type        = bool
+  default     = true
 }
 
 variable "project" {
@@ -27,11 +39,6 @@ variable "tags" {
 }
 
 # ----------------------------------------------------------------- state
-
-variable "state_resource_group_name" {
-  type    = string
-  default = "rg-assetmgmt-tfstate"
-}
 
 variable "allowed_ip_addresses" {
   description = <<-EOT

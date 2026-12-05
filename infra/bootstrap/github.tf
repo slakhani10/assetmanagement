@@ -1,4 +1,4 @@
-# Resource groups for the platform and the runners, and the identity the GitHub workflows deploy with.
+# The existing resource group everything lives in, and the identity the GitHub workflows deploy with.
 #
 # The workflows sign in to Azure with OpenID Connect: GitHub issues a short-lived token for a job, and
 # Entra ID exchanges it for an Azure token because of the federated credential below. No secret is
@@ -38,29 +38,16 @@ locals {
      )
     )
   EOT
-
-  deployment_resource_groups = {
-    platform = azurerm_resource_group.platform
-    runners  = azurerm_resource_group.runners
-  }
 }
 
-resource "azurerm_resource_group" "platform" {
-  name     = "rg-${local.name}"
-  location = var.location
-  tags     = merge(var.tags, { environment = var.environment })
-}
-
-resource "azurerm_resource_group" "runners" {
-  name     = "rg-${local.name}-runners"
-  location = var.location
-  tags     = merge(var.tags, { environment = var.environment, purpose = "github-runners" })
+data "azurerm_resource_group" "main" {
+  name = var.resource_group_name
 }
 
 resource "azurerm_user_assigned_identity" "github" {
   name                = "id-${local.name}-github-deploy"
-  location            = azurerm_resource_group.state.location
-  resource_group_name = azurerm_resource_group.state.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   tags                = var.tags
 }
 
@@ -73,19 +60,29 @@ resource "azurerm_federated_identity_credential" "github" {
 }
 
 resource "azurerm_role_assignment" "github_contributor" {
-  for_each             = local.deployment_resource_groups
-  scope                = each.value.id
+  scope                = data.azurerm_resource_group.main.id
   role_definition_name = "Contributor"
   principal_id         = azurerm_user_assigned_identity.github.principal_id
   principal_type       = "ServicePrincipal"
 }
 
 resource "azurerm_role_assignment" "github_rbac_admin" {
-  scope                = azurerm_resource_group.platform.id
+  scope                = data.azurerm_resource_group.main.id
   role_definition_name = "Role Based Access Control Administrator"
   principal_id         = azurerm_user_assigned_identity.github.principal_id
   principal_type       = "ServicePrincipal"
   description          = "Assign only the data roles the platform needs (see condition)."
   condition_version    = "2.0"
   condition            = local.constrained_rbac_condition
+}
+
+# The identity lives in the resource group it is Contributor on, so without this it could add federated
+# credentials to itself (letting other repositories or branches sign in as it). A read-only lock stops
+# that; Contributor cannot remove locks. To change the identity later, remove the lock first (Owner).
+resource "azurerm_management_lock" "github_identity" {
+  name       = "deployment-identity-read-only"
+  scope      = azurerm_user_assigned_identity.github.id
+  lock_level = "ReadOnly"
+  notes      = "Stops the GitHub deployment identity from changing who can sign in as it."
+  depends_on = [azurerm_federated_identity_credential.github]
 }

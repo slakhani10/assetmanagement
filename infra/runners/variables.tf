@@ -4,6 +4,11 @@ variable "subscription_id" {
   default     = null
 }
 
+variable "resource_group_name" {
+  description = "Existing resource group to deploy into (the one infra/bootstrap was given). Resources use its region."
+  type        = string
+}
+
 variable "project" {
   type    = string
   default = "assetmgmt"

@@ -24,9 +24,10 @@ locals {
   }, var.tags)
 }
 
-# Created by infra/bootstrap, which also gives the deployment identity its (scoped) rights on it.
+# An existing resource group (shared with the Terraform state and the runners). infra/bootstrap gives the
+# deployment identity its (scoped) rights on it.
 data "azurerm_resource_group" "main" {
-  name = "rg-${local.name}"
+  name = var.resource_group_name
 }
 
 # Identity used by the web app for Key Vault references, Blob Storage (lease documents and

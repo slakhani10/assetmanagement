@@ -1,9 +1,9 @@
 # For running this configuration by hand. The GitHub "Infrastructure" workflow sets these itself.
 # Copy to terraform.tfvars and adjust.
-subscription_id = "00000000-0000-0000-0000-000000000000"
-location        = "eastus2"
-project         = "assetmgmt"
-environment     = "prod"
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "rg-assetmgmt-prod" # existing; everything is created in it and its region
+project             = "assetmgmt"
+environment         = "prod"
 
 # Public IP of the machine running `terraform apply` (find it with: curl -s https://ifconfig.me).
 # Needed so Terraform can write Key Vault secrets and scripts/deploy_app.sh can upload the app package.

@@ -90,6 +90,7 @@ jobs:
         env:
           PROJECT: ${{ vars.PROJECT || 'assetmgmt' }}
           ENVIRONMENT_NAME: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
+          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
         run: ./scripts/deploy_app.sh dist/app.zip
 
       - name: Sign out of Azure

@@ -4,10 +4,9 @@ variable "subscription_id" {
   default     = null
 }
 
-variable "location" {
-  description = "Azure region."
+variable "resource_group_name" {
+  description = "Existing resource group to deploy into (the one infra/bootstrap was given), in the subscription above. Resources use its region."
   type        = string
-  default     = "eastus2"
 }
 
 variable "project" {

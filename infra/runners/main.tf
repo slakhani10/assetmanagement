@@ -9,7 +9,7 @@ locals {
 }
 
 data "azurerm_resource_group" "runners" {
-  name = "rg-${local.name}-runners" # created by infra/bootstrap
+  name = var.resource_group_name
 }
 
 resource "azurerm_virtual_network" "runners" {

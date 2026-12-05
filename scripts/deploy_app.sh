@@ -6,6 +6,9 @@
 #   3. waits until https://<app>/healthz reports the package's version
 #
 # Usage: scripts/deploy_app.sh <dist/app.zip> [resource-group]
+#   The resource group defaults to $RESOURCE_GROUP. It may hold other resources (Terraform state, the
+#   runners, other apps): the web app and storage account are found by the names Terraform gives them,
+#   app-$PROJECT-$ENVIRONMENT_NAME-* and st$PROJECT$ENVIRONMENT_NAME* (defaults assetmgmt, prod).
 #
 # Needs: Azure CLI signed in (az login / azure/login), Storage Blob Data Contributor on the storage
 # account, Contributor on the web app. Step 3 needs a network path to the app's private endpoint (the
@@ -13,7 +16,9 @@
 set -euo pipefail
 
 PACKAGE="${1:?usage: $0 <package.zip> [resource-group]}"
-RESOURCE_GROUP="${2:-rg-${PROJECT:-assetmgmt}-${ENVIRONMENT_NAME:-prod}}"
+RESOURCE_GROUP="${2:-${RESOURCE_GROUP:?set RESOURCE_GROUP or pass the resource group as the second argument}}"
+NAME="${PROJECT:-assetmgmt}-${ENVIRONMENT_NAME:-prod}"
+COMPACT="${PROJECT:-assetmgmt}${ENVIRONMENT_NAME:-prod}"
 CONTAINER="app-packages"
 TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-900}"
 
@@ -21,8 +26,8 @@ TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-900}"
 VERSION="$(unzip -p "$PACKAGE" assetmgmt/VERSION 2>/dev/null | tr -d '[:space:]')"
 VERSION="${VERSION:-dev}"
 
-APP="$(az webapp list -g "$RESOURCE_GROUP" --query "[0].name" -o tsv)"
-ACCOUNT="$(az storage account list -g "$RESOURCE_GROUP" --query "[?starts_with(name, 'st')].name | [0]" -o tsv)"
+APP="$(az webapp list -g "$RESOURCE_GROUP" --query "[?starts_with(name, 'app-$NAME-')].name | [0]" -o tsv)"
+ACCOUNT="$(az storage account list -g "$RESOURCE_GROUP" --query "[?starts_with(name, 'st$COMPACT')].name | [0]" -o tsv)"
 if [ -z "$APP" ] || [ -z "$ACCOUNT" ]; then
   echo "No web app or storage account found in $RESOURCE_GROUP" >&2
   exit 1

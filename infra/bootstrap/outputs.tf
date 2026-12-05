@@ -3,7 +3,7 @@ locals {
     AZURE_CLIENT_ID         = azurerm_user_assigned_identity.github.client_id
     AZURE_TENANT_ID         = data.azurerm_client_config.current.tenant_id
     AZURE_SUBSCRIPTION_ID   = data.azurerm_client_config.current.subscription_id
-    TFSTATE_RESOURCE_GROUP  = azurerm_resource_group.state.name
+    RESOURCE_GROUP          = data.azurerm_resource_group.main.name
     TFSTATE_STORAGE_ACCOUNT = azurerm_storage_account.state.name
     PROJECT                 = var.project
     ENVIRONMENT_NAME        = var.environment
@@ -14,7 +14,7 @@ locals {
 output "backend_config" {
   description = "Save as infra/backend.hcl to run the platform configuration by hand: terraform -chdir=infra init -backend-config=backend.hcl"
   value       = <<-EOT
-    resource_group_name  = "${azurerm_resource_group.state.name}"
+    resource_group_name  = "${data.azurerm_resource_group.main.name}"
     storage_account_name = "${azurerm_storage_account.state.name}"
     container_name       = "${azurerm_storage_container.state.name}"
     key                  = "assetmgmt.tfstate"

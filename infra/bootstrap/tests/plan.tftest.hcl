@@ -6,6 +6,12 @@ mock_provider "azurerm" {
       subscription_id = "33333333-3333-3333-3333-333333333333"
     }
   }
+  mock_data "azurerm_resource_group" {
+    defaults = {
+      id       = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod"
+      location = "eastus2"
+    }
+  }
 }
 mock_provider "azuread" {
   mock_data "azuread_client_config" {
@@ -23,6 +29,7 @@ mock_provider "azuread" {
 mock_provider "random" {}
 
 variables {
+  resource_group_name = "rg-assetmgmt-prod"
   app_user_object_ids = ["77777777-7777-7777-7777-777777777777"]
 }
 
@@ -38,8 +45,20 @@ run "github_identity_is_scoped" {
     error_message = "The identity must trust GitHub's OIDC issuer."
   }
   assert {
-    condition     = toset(keys(azurerm_role_assignment.github_contributor)) == toset(["platform", "runners"])
-    error_message = "Contributor only on the platform and runners resource groups."
+    condition     = azurerm_role_assignment.github_contributor.scope == "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod"
+    error_message = "Contributor only on the existing resource group."
+  }
+  assert {
+    condition     = azurerm_role_assignment.github_rbac_admin.scope == azurerm_role_assignment.github_contributor.scope
+    error_message = "Role assignment rights only on the existing resource group."
+  }
+  assert {
+    condition     = azurerm_storage_account.state.resource_group_name == "rg-assetmgmt-prod" && azurerm_storage_account.state.location == "eastus2"
+    error_message = "State storage goes into the existing resource group and its region."
+  }
+  assert {
+    condition     = azurerm_management_lock.github_identity.lock_level == "ReadOnly"
+    error_message = "The deployment identity must not be able to add federated credentials to itself."
   }
   assert {
     condition = alltrue([for id in ["ba92f5b4-2d11-453d-a403-e96b0029c9fe", "4633458b-17de-408a-b874-0445c86b69e6", "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"] :

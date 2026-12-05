@@ -69,11 +69,16 @@ Example: $324,600 rent, $48,500 taxes → NOI $272,854 → **$3,410,675** at an 
 
 ## Deploy
 
+Everything is created in **one existing resource group** in your subscription (you choose both), in that
+resource group's region. Terraform never creates or deletes resource groups, and nothing it deploys
+needs rights outside that group (apart from registering resource providers once, below). The group may
+hold other things too; Terraform only manages what it created.
+
 There are three Terraform configurations, applied in this order:
 
 | Folder | What it creates | Who runs it |
 |---|---|---|
-| `infra/bootstrap` | Terraform state storage, the resource groups, the Entra ID app registration (sign-in) and the GitHub Actions identity | You, once, as an admin |
+| `infra/bootstrap` | Terraform state storage, the Entra ID app registration (sign-in) and the GitHub Actions identity | You, once, as an admin |
 | `infra/runners` | A small private VNet with self-hosted GitHub runners (no public IPs, egress via NAT) | The **Infrastructure** workflow |
 | `infra` | The application platform (diagram above), peered to the runner VNet | The **Infrastructure** workflow, from the runners |
 
@@ -83,13 +88,21 @@ The application itself is not deployed by Terraform: `scripts/build_package.sh` 
 
 ### 1. Bootstrap (once, from your machine)
 
-Prerequisites: Terraform ≥ 1.7, Azure CLI (`az login`), **Owner** on the subscription, and in Entra ID the
-right to create app registrations and grant admin consent (*Privileged Role Administrator* or
-*Global Administrator*, needed for the Microsoft Graph permission given to the GitHub identity).
+Prerequisites: Terraform ≥ 1.7, Azure CLI (`az login`), the **existing resource group**, **Owner** on that
+resource group, and in Entra ID the right to create app registrations and grant admin consent
+(*Privileged Role Administrator* or *Global Administrator*, needed for the Microsoft Graph permission
+given to the GitHub identity).
+
+The bootstrap also registers the Azure resource providers the platform uses (Web, Network,
+DBforPostgreSQL, KeyVault, …), which needs rights on the subscription. If you only have rights on the
+resource group, ask a subscription admin to register them
+(`az provider register --namespace Microsoft.Web`, and so on for each provider listed in
+`infra/bootstrap/versions.tf`) and set `register_resource_providers = false`.
 
 ```bash
 cp infra/bootstrap/terraform.tfvars.example infra/bootstrap/terraform.tfvars
-#   set subscription_id and app_user_object_ids (users or a security group allowed to sign in)
+#   set subscription_id, resource_group_name (the existing group) and
+#   app_user_object_ids (users or a security group allowed to sign in)
 terraform -chdir=infra/bootstrap init
 terraform -chdir=infra/bootstrap apply
 terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl   # for local runs
@@ -99,11 +112,17 @@ terraform -chdir=infra/bootstrap output -raw github_variables_commands          
 The bootstrap's own state holds no secrets and can stay local (keep it safe, or migrate it into the state
 account afterwards).
 
+The GitHub identity gets *Contributor* on the resource group and may grant only three data roles there
+(Storage Blob Data Contributor, Key Vault Secrets User/Officer). Because the identity itself lives in that
+group, it carries a **read-only lock** so it can't add federated credentials to itself; the state account
+has a delete lock. Contributor can't remove locks. To change the identity later, an Owner removes the
+lock first (the bootstrap re-creates it).
+
 ### 2. Configure GitHub (once)
 
 1. **Repository variables.** Run the `gh variable set …` commands printed above (or add them under
    *Settings → Secrets and variables → Actions → Variables*): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
-   `AZURE_SUBSCRIPTION_ID`, `TFSTATE_RESOURCE_GROUP`, `TFSTATE_STORAGE_ACCOUNT`, `PROJECT`,
+   `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP`, `TFSTATE_STORAGE_ACCOUNT`, `PROJECT`,
    `ENVIRONMENT_NAME`, `ENTRA_APP_CLIENT_ID`. None of these are secrets: Azure sign-in uses OIDC
    federation, so no Azure password or key is stored in GitHub.
 2. **Secret `RUNNER_ADMIN_TOKEN`.** A fine-grained personal access token for this repository only with
@@ -143,11 +162,11 @@ Vault firewalls let you in, then:
 
 ```bash
 cd infra
-cp terraform.tfvars.example terraform.tfvars   # subscription_id, entra_app_client_id, deployer_ip_addresses
+cp terraform.tfvars.example terraform.tfvars   # subscription_id, resource_group_name, entra_app_client_id, deployer_ip_addresses
 terraform init -backend-config=backend.hcl
 terraform apply
 cd ..
-./scripts/build_package.sh && ./scripts/deploy_app.sh dist/app.zip
+./scripts/build_package.sh && ./scripts/deploy_app.sh dist/app.zip <resource-group>
 ```
 
 `deploy_app.sh` needs `az login` with *Storage Blob Data Contributor* on the storage account, and must be
@@ -168,14 +187,14 @@ wait and retry.
 
 **Moving existing local state** (if you deployed before this change): run the bootstrap, then
 `terraform -chdir=infra init -backend-config=backend.hcl -migrate-state`, and delete
-`infra/terraform.tfstate*` once `terraform -chdir=infra plan` shows no unexpected changes. The resource
-group is now created by the bootstrap, so first move it out of the platform state:
-`terraform -chdir=infra state rm azurerm_resource_group.main`, then
-`terraform -chdir=infra/bootstrap import azurerm_resource_group.platform /subscriptions/<id>/resourceGroups/rg-assetmgmt-prod`.
+`infra/terraform.tfstate*` once `terraform -chdir=infra plan` shows no unexpected changes. Earlier versions
+created the resource group themselves; Terraform now only uses an existing one, so first release it from
+the platform state without deleting it (`terraform -chdir=infra state rm azurerm_resource_group.main`)
+and pass its name as `resource_group_name`.
 
 ## Use it
 
-1. Azure portal → resource group `rg-assetmgmt-prod` → `vm-assetmgmt-jump` → **Connect → Bastion**.
+1. Azure portal → your resource group → `vm-assetmgmt-jump` → **Connect → Bastion**.
    User `azureadmin`; password: `terraform -chdir=infra output -raw jumpbox_admin_password`
    (also in Key Vault as `jumpbox-admin-password`).
 2. On the jumpbox open Edge and browse to `terraform -chdir=infra output -raw web_app_url`.
@@ -250,7 +269,7 @@ app/            Flask application (models, valuation, routes, templates), migrat
 scripts/        build_package.sh – builds dist/app.zip; deploy_app.sh – uploads it and waits for /healthz
 infra/          Terraform: network, DNS, PostgreSQL, Storage, Key Vault, App Service, Entra ID sign-in,
                 Bastion/jumpbox; tests/ plans it against mocked providers (terraform test)
-infra/bootstrap One-time: state storage, resource groups, Entra app registration, GitHub OIDC identity
+infra/bootstrap One-time: state storage, Entra app registration, GitHub OIDC identity
 infra/runners   Private VNet with self-hosted GitHub Actions runners
 .github/        ci.yml (tests, package, terraform fmt/validate/test, shellcheck),
                 infrastructure.yml and deploy-app.yml (deployment)

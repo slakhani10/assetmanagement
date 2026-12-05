@@ -30,6 +30,7 @@ mock_provider "random" {}
 mock_provider "time" {}
 
 variables {
+  resource_group_name = "rg-assetmgmt-prod"
   entra_app_client_id = "66666666-6666-6666-6666-666666666666"
 }
 
@@ -82,11 +83,11 @@ run "peered_with_runner_network" {
   command = plan
 
   variables {
-    hub_vnet_id = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod-runners/providers/Microsoft.Network/virtualNetworks/vnet-assetmgmt-prod-runners"
+    hub_vnet_id = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/rg-assetmgmt-prod/providers/Microsoft.Network/virtualNetworks/vnet-assetmgmt-prod-runners"
   }
 
   assert {
-    condition     = azurerm_virtual_network_peering.hub_to_spoke[0].resource_group_name == "rg-assetmgmt-prod-runners" && azurerm_virtual_network_peering.hub_to_spoke[0].virtual_network_name == "vnet-assetmgmt-prod-runners"
+    condition     = azurerm_virtual_network_peering.hub_to_spoke[0].resource_group_name == "rg-assetmgmt-prod" && azurerm_virtual_network_peering.hub_to_spoke[0].virtual_network_name == "vnet-assetmgmt-prod-runners"
     error_message = "The hub side of the peering must be created in the runners' VNet."
   }
   assert {
