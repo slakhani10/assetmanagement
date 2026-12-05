@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and run: terraform init && terraform apply
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "rg-assetmgmt-prod" # must already exist; everything is created in it and its region
+github_repository  = "slakhani10/assetmanagement"
+github_environment = "production"
+
+# Who may sign in to the site: Entra ID user or (easier) security group object IDs.
+# az ad group show --group "Asset Managers" --query id -o tsv
+app_user_object_ids = ["00000000-0000-0000-0000-000000000000"]

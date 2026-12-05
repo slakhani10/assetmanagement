@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Rent roll · {{ prop.display_name }}{% endblock %}
+{% block content %}
+<p class="crumbs no-print"><a href="{{ url_for('main.dashboard') }}">Portfolio</a> /
+  <a href="{{ url_for('main.property_detail', property_id=prop.id) }}">{{ prop.display_name }}</a> / Rent roll</p>
+<div class="page-head">
+  <div>
+    <h1>Rent Roll</h1>
+    <p><strong>{{ prop.display_name }}</strong>{% if prop.name %} · {{ prop.address }}{% endif %}<br>
+       <span class="muted">As of {{ as_of.strftime('%B %d, %Y') }}</span></p>
+  </div>
+  <div class="head-actions no-print">
+    <form method="get" class="inline-form"><label>As of <input type="date" name="as_of" value="{{ as_of.isoformat() }}"></label>
+      <button class="btn btn-small btn-ghost" type="submit">Update</button></form>
+    <a class="btn btn-ghost" href="{{ url_for('main.rent_roll_csv', property_id=prop.id, as_of=as_of.isoformat()) }}">Download CSV</a>
+    <button class="btn" onclick="window.print()">Print / PDF</button>
+  </div>
+</div>
+
+<table class="grid report">
+  <thead><tr>
+    <th>Suite</th><th>Tenant</th><th class="num">SF</th><th>Lease start</th><th>Lease end</th><th class="num">Mo. left</th>
+    <th class="num">Monthly rent</th><th class="num">Annual rent</th><th class="num">$/SF/yr</th><th class="num">% of rent</th>
+  </tr></thead>
+  <tbody>
+  {% for s in prop.suites %}
+    <tr class="{{ 'vacant' if not s.is_leased }}">
+      <td>{{ s.suite_number }}</td>
+      <td>{{ s.tenant_name if s.is_leased else 'VACANT' }}</td>
+      <td class="num">{{ '{:,}'.format(s.square_feet) if s.square_feet else '—' }}</td>
+      <td>{{ s.lease_start|dt if s.is_leased else '—' }}</td>
+      <td>{{ s.lease_end|dt if s.is_leased else '—' }}
+        {% if s.is_leased and s.lease_end and s.lease_end < as_of %}<span class="badge badge-warn">Expired</span>{% endif %}</td>
+      <td class="num">{{ s.months_remaining(as_of) if s.months_remaining(as_of) is not none else '—' }}</td>
+      <td class="num">{{ s.current_monthly_rent|money }}</td>
+      <td class="num">{{ s.annual_rent|money }}</td>
+      <td class="num">{{ s.rent_per_sf|money if s.rent_per_sf is not none else '—' }}</td>
+      <td class="num">{{ (s.annual_rent / prop.gross_annual_rent)|pct(1) if prop.gross_annual_rent else '—' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="10" class="muted">No suites recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr>
+    <td colspan="2">Total · {{ prop.suites|selectattr('is_leased')|list|length }} of {{ prop.suites|length }} suites leased · {{ prop.occupancy|pct(1) }} occupied</td>
+    <td class="num">{{ '{:,}'.format(prop.total_square_feet) if prop.total_square_feet else '—' }}</td>
+    <td colspan="3"></td>
+    <td class="num">{{ prop.gross_monthly_rent|money }}</td>
+    <td class="num">{{ prop.gross_annual_rent|money }}</td>
+    <td class="num">{{ (prop.gross_annual_rent / prop.leased_square_feet)|money if prop.leased_square_feet else '—' }}</td>
+    <td class="num">{{ '100.0%' if prop.gross_annual_rent else '—' }}</td>
+  </tr></tfoot>
+</table>
+
+<section class="card narrow valuation-card">
+  <h2>Valuation</h2>
+  {% include "_valuation.html" %}
+</section>
+{% endblock %}

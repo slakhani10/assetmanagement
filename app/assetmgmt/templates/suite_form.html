@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit suite' if suite.id else 'Add suite' }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ url_for('main.dashboard') }}">Portfolio</a> /
+  <a href="{{ url_for('main.property_detail', property_id=prop.id) }}">{{ prop.display_name }}</a>
+  {% if suite.id %} / <a href="{{ url_for('main.suite_detail', suite_id=suite.id) }}">Suite {{ suite.suite_number }}</a>{% endif %}</p>
+<h1>{{ 'Edit suite ' ~ suite.suite_number if suite.id else 'Add a suite' }}</h1>
+{% set f = request.form %}
+<form method="post" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Suite number *
+    <input name="suite_number" required value="{{ f.suite_number or suite.suite_number or '' }}" placeholder="101">
+  </label>
+  <label>Status
+    {% set status = f.status or suite.status %}
+    <select name="status">
+      <option value="leased" {{ 'selected' if status == 'leased' }}>Leased</option>
+      <option value="vacant" {{ 'selected' if status == 'vacant' }}>Vacant</option>
+    </select>
+  </label>
+  <label>Square feet
+    <input name="square_feet" inputmode="numeric" value="{{ f.square_feet or suite.square_feet or '' }}">
+  </label>
+  <label>Tenant name
+    <input name="tenant_name" value="{{ f.tenant_name or suite.tenant_name or '' }}">
+  </label>
+  <label>Lease start
+    <input type="date" name="lease_start" value="{{ f.lease_start or (suite.lease_start.isoformat() if suite.lease_start else '') }}">
+  </label>
+  <label>Lease end
+    <input type="date" name="lease_end" value="{{ f.lease_end or (suite.lease_end.isoformat() if suite.lease_end else '') }}">
+  </label>
+  <label>Monthly rent ($)
+    <input name="monthly_rent" inputmode="decimal" value="{{ f.monthly_rent or ('%.2f'|format(suite.monthly_rent or 0)) }}">
+  </label>
+  <label>Security deposit ($)
+    <input name="security_deposit" inputmode="decimal" value="{{ f.security_deposit or (('%.2f'|format(suite.security_deposit)) if suite.security_deposit is not none else '') }}">
+  </label>
+  <label class="wide">Notes
+    <textarea name="notes" rows="3">{{ f.notes or suite.notes or '' }}</textarea>
+  </label>
+  <div class="actions wide">
+    <button class="btn" type="submit">Save suite</button>
+    <a href="{{ url_for('main.suite_detail', suite_id=suite.id) if suite.id else url_for('main.property_detail', property_id=prop.id) }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

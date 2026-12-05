@@ -1,0 +1,59 @@
+#cloud-config
+# Installs the tools the deployment jobs use and registers this VM as a GitHub Actions runner.
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - git
+  - jq
+  - unzip
+  - zip
+  - python3
+  - python3-venv
+  - python3-pip
+
+write_files:
+  - path: /opt/github-runner/setup.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+
+      # Azure CLI (Microsoft's package repository)
+      curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash
+
+      # Terraform (HashiCorp's package repository)
+      curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
+      echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+        > /etc/apt/sources.list.d/hashicorp.list
+      apt-get update -q && apt-get install -y -q terraform
+
+      # GitHub Actions runner (latest release), run as an unprivileged service account
+      id github-runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash github-runner
+      dir=/home/github-runner/actions-runner
+      mkdir -p "$dir" && cd "$dir"
+      version=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed 's/^v//')
+      curl -fsSL -o runner.tar.gz "https://github.com/actions/runner/releases/download/v$version/actions-runner-linux-x64-$version.tar.gz"
+      tar xzf runner.tar.gz && rm runner.tar.gz
+      ./bin/installdependencies.sh
+      chown -R github-runner:github-runner "$dir"
+
+      sudo -u github-runner ./config.sh --unattended --replace \
+        --url "https://github.com/${github_repository}" \
+        --token "$(cat /opt/github-runner/token)" \
+        --name "$(hostname)" \
+        --labels "${runner_label}" \
+        --work _work
+      ./svc.sh install github-runner
+      ./svc.sh start
+      shred -u /opt/github-runner/token
+  - path: /opt/github-runner/token
+    permissions: "0600"
+    owner: root:root
+    content: ${registration_token}
+
+runcmd:
+  - [bash, /opt/github-runner/setup.sh]

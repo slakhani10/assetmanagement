@@ -1,0 +1,172 @@
+# Infrastructure: creates/updates the self-hosted runners in their private VNet, then the platform
+# (from those runners, so Key Vault and Storage never need a public endpoint), then deploys the app.
+#
+# One-time setup (see README "GitHub deployment workflows"): run infra/bootstrap, set the repository
+# variables it prints, add the RUNNER_ADMIN_TOKEN secret and protect the "production" environment.
+
+name: Infrastructure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "!infra/bootstrap/**"
+      - ".github/workflows/infrastructure.yml"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Apply the changes (unticked: plan only)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # sign in to Azure with OpenID Connect (no stored Azure secret)
+
+concurrency:
+  group: infrastructure
+  cancel-in-progress: false # never interrupt a Terraform run
+
+env:
+  # Terraform (azurerm/azuread providers and the azurerm backend) signs in with GitHub's OIDC token.
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_VAR_project: ${{ vars.PROJECT || 'assetmgmt' }}
+  TF_VAR_environment: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
+  TF_VAR_resource_group_name: ${{ vars.RESOURCE_GROUP }}
+  APPLY: ${{ github.event_name == 'push' || inputs.apply }}
+  RUNNER_LABEL: assetmgmt-private
+
+jobs:
+  runners:
+    name: Runners (private VNet)
+    runs-on: ubuntu-latest # GitHub-hosted: the private runners don't exist yet on the first run
+    environment: production
+    outputs:
+      vnet_id: ${{ steps.out.outputs.vnet_id }}
+    defaults:
+      run:
+        working-directory: infra/runners
+    steps:
+      # The repository uses SHA-256 object IDs, which actions/checkout can't fetch.
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Get a runner registration token
+        env:
+          # Fine-grained token for this repository with "Administration: read and write".
+          GH_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+        run: |
+          token=$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runners/registration-token" --jq .token)
+          echo "::add-mask::$token"
+          echo "TF_VAR_runner_registration_token=$token" >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        run: >-
+          terraform init
+          -backend-config="resource_group_name=${{ vars.RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=tfstate"
+          -backend-config="key=assetmgmt-runners.tfstate"
+          -backend-config="use_azuread_auth=true"
+          -backend-config="use_oidc=true"
+
+      - name: Terraform plan
+        run: terraform plan -out=tfplan -var="github_repository=$GITHUB_REPOSITORY" -var="runner_label=$RUNNER_LABEL"
+
+      - name: Terraform apply
+        if: env.APPLY == 'true'
+        run: terraform apply -auto-approve tfplan
+
+      - name: Outputs
+        id: out
+        run: echo "vnet_id=$(terraform output -raw vnet_id 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for a runner to come online
+        if: env.APPLY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+        run: |
+          # A new VM takes a few minutes to install its tools and register.
+          for _ in $(seq 1 60); do
+            online=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners" \
+              --jq "[.runners[] | select(.status == \"online\") | select(any(.labels[]; .name == \"$RUNNER_LABEL\"))] | length")
+            if [ "$online" -gt 0 ]; then echo "$online runner(s) online"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::No runner with label $RUNNER_LABEL came online in 15 minutes. Check the VM's boot diagnostics (serial log) in the Azure portal."
+          exit 1
+
+  platform:
+    name: Platform (from the private runners)
+    needs: runners
+    runs-on: [self-hosted, assetmgmt-private]
+    environment: production
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      TF_VAR_hub_vnet_id: ${{ needs.runners.outputs.vnet_id }}
+      TF_VAR_entra_app_client_id: ${{ vars.ENTRA_APP_CLIENT_ID }}
+      TF_VAR_enable_entra_auth: ${{ vars.ENTRA_APP_CLIENT_ID != '' }}
+      TF_VAR_deployer_ip_addresses: "[]" # running inside the network: Storage and Key Vault stay fully private
+    steps:
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # Self-hosted runners keep their workspace between runs: reuse it, then reset it to this commit.
+          [ -d .git ] || { git init -q --object-format=sha256 . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --force FETCH_HEAD
+          git clean -q -ffdx
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: >-
+          terraform init
+          -backend-config="resource_group_name=${{ vars.RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=tfstate"
+          -backend-config="key=assetmgmt.tfstate"
+          -backend-config="use_azuread_auth=true"
+          -backend-config="use_oidc=true"
+
+      - name: Terraform plan
+        run: terraform plan -out=tfplan
+
+      - name: Terraform apply
+        if: env.APPLY == 'true'
+        run: terraform apply -auto-approve tfplan
+
+      - name: Remove the plan file
+        if: always()
+        run: rm -f tfplan # plans can contain secrets; this runner keeps its workspace
+
+  app:
+    name: Deploy app
+    needs: platform
+    if: github.event_name == 'push' || inputs.apply
+    uses: ./.github/workflows/deploy-app.yml
