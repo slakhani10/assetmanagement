@@ -52,11 +52,12 @@ resource "azurerm_user_assigned_identity" "github" {
 }
 
 resource "azurerm_federated_identity_credential" "github" {
-  name                      = "github-${replace(var.github_repository, "/", "-")}-${var.github_environment}"
+  for_each                  = toset(var.github_environments)
+  name                      = "github-${replace(var.github_repository, "/", "-")}-${each.key}"
   user_assigned_identity_id = azurerm_user_assigned_identity.github.id
   audience                  = ["api://AzureADTokenExchange"]
   issuer                    = "https://token.actions.githubusercontent.com"
-  subject                   = "repo:${var.github_repository}:environment:${var.github_environment}"
+  subject                   = "repo:${var.github_repository}:environment:${each.key}"
 }
 
 resource "azurerm_role_assignment" "github_contributor" {

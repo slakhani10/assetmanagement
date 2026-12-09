@@ -1,0 +1,294 @@
+name: Deploy platform
+
+# Deploys the asset management platform (terraform/: private App Service, PostgreSQL, Key Vault,
+# Storage, private endpoints, Bastion) into an EXISTING resource group. Runs on the private runners
+# from "Deploy private GitHub runner" (deploy those first): Key Vault and Storage keep public network
+# access disabled, so Terraform must run inside the network. This workflow peers the platform vNet
+# with the runner vNet.
+#
+# Pull requests: offline checks only (fmt, validate, terraform test for terraform/ and bootstrap/).
+# Run workflow:  lint → plan (azure-preview) → apply the saved plan (azure-production, approval).
+# The application code is deployed separately by "Deploy application".
+
+on:
+  workflow_dispatch:
+    inputs:
+      resource_group:
+        description: "Existing resource group (the one bootstrap and the runner were deployed to)"
+        required: true
+        type: string
+      action:
+        description: "plan = preview only, apply = apply the reviewed plan, destroy = plan + apply a destroy"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+  pull_request:
+    paths:
+      - "terraform/**"
+      - "bootstrap/**"
+      - ".github/workflows/deploy-platform.yml"
+
+permissions:
+  contents: read
+  id-token: write # OIDC federation to Entra ID - no client secrets stored in GitHub
+
+concurrency:
+  # One run per resource group at a time (Terraform state is also locked via blob lease).
+  group: platform-${{ inputs.resource_group || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.13.4"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  WORKDIR: terraform
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  lint:
+    name: fmt & validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The repository uses SHA-256 object IDs, which actions/checkout can't fetch.
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive terraform bootstrap
+
+      - name: terraform validate + test (platform)
+        working-directory: terraform
+        run: |
+          terraform init -backend=false
+          terraform validate
+          terraform test
+
+      - name: terraform validate + test (bootstrap)
+        working-directory: bootstrap
+        run: |
+          terraform init -backend=false
+          terraform validate
+          terraform test
+
+  # ---------------------------------------------------------------------------
+  plan:
+    name: Plan
+    if: github.event_name == 'workflow_dispatch'
+    needs: lint
+    # The private runners carry the resource group name as a label.
+    runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', inputs.resource_group)) }}
+    environment: azure-preview
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.WORKDIR }}
+    env:
+      RG: ${{ inputs.resource_group }}
+      PROJECT: ${{ vars.PROJECT || 'assetmgmt' }}
+      ENVIRONMENT_NAME: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
+      TF_VAR_resource_group_name: ${{ inputs.resource_group }}
+      TF_VAR_project: ${{ vars.PROJECT || 'assetmgmt' }}
+      TF_VAR_environment: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
+      TF_VAR_entra_app_client_id: ${{ vars.ENTRA_APP_CLIENT_ID }}
+      TF_VAR_enable_entra_auth: ${{ vars.ENTRA_APP_CLIENT_ID != '' }}
+      TF_VAR_deployer_ip_addresses: "[]" # running inside the network: Storage and Key Vault stay fully private
+      PLAN_BLOB: plans/${{ inputs.resource_group }}-platform-${{ github.run_id }}.tfplan
+    steps:
+      # Self-hosted runners keep their workspace between runs: reuse it, reset it to this commit and
+      # remove anything left over (an earlier plan file, .terraform, ...).
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -d .git ] || { git init -q --object-format=sha256 . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --force FETCH_HEAD
+          git clean -q -ffdx
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check prerequisites
+        run: |
+          if [ "$(az group exists --name "$RG")" != "true" ]; then
+            echo "::error::Resource group '$RG' does not exist. This workflow never creates resource groups."
+            exit 1
+          fi
+          if [ -z "${{ vars.ENTRA_APP_CLIENT_ID }}" ]; then
+            echo "::warning::Repository variable ENTRA_APP_CLIENT_ID is empty: the site will NOT require sign-in."
+          fi
+
+      # Peer with the runner vNet so jobs here reach the private endpoints.
+      - name: Runner vNet
+        run: |
+          VNET="vnet-$PROJECT-$ENVIRONMENT_NAME-runners"
+          if ! ID=$(az network vnet show -g "$RG" -n "$VNET" --query id -o tsv 2>/dev/null) || [ -z "$ID" ]; then
+            echo "::error::Runner vNet '$VNET' not found in '$RG'. Run 'Deploy private GitHub runner' first."
+            exit 1
+          fi
+          echo "TF_VAR_hub_vnet_id=$ID" >> "$GITHUB_ENV"
+
+      - name: terraform init
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER || 'tfstate' }}" \
+            -backend-config="key=${RG}.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: terraform plan
+        run: |
+          DESTROY_FLAG=""
+          if [ "${{ inputs.action }}" = "destroy" ]; then DESTROY_FLAG="-destroy"; fi
+
+          set +e
+          terraform plan $DESTROY_FLAG -out=tfplan -no-color 2>&1 | tee plan.txt
+          PLAN_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$PLAN_EXIT" -ne 0 ]; then
+            rm -f tfplan
+            {
+              echo "## ❌ Terraform plan failed for \`$RG\`"
+              echo '```'
+              grep -A12 -E '^(Error|│ Error)' plan.txt | head -n 80
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::terraform plan failed (exit $PLAN_EXIT). See the errors above or in the run summary."
+            exit "$PLAN_EXIT"
+          fi
+
+          {
+            echo "## Terraform plan (${{ inputs.action }}) for \`$RG\`"
+            echo '```'
+            grep -E '^(Plan:|No changes|  # )' plan.txt | tail -n 80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # A plan contains the current state (including generated passwords), so it is kept in the
+      # private, Entra ID-only state storage account rather than as a workflow artifact.
+      - name: Save plan
+        if: inputs.action != 'plan'
+        run: |
+          az storage blob upload --auth-mode login --only-show-errors --overwrite \
+            --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            --container-name "${{ vars.TFSTATE_CONTAINER || 'tfstate' }}" \
+            --name "$PLAN_BLOB" --file tfplan >/dev/null
+
+      - name: Clean up
+        if: always()
+        run: rm -f tfplan plan.txt
+
+  # ---------------------------------------------------------------------------
+  apply:
+    name: Apply
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'plan'
+    needs: plan
+    runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', inputs.resource_group)) }}
+    # Configure required reviewers on this environment to gate changes.
+    environment: azure-production
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.WORKDIR }}
+    env:
+      RG: ${{ inputs.resource_group }}
+      PLAN_BLOB: plans/${{ inputs.resource_group }}-platform-${{ github.run_id }}.tfplan
+    steps:
+      # Self-hosted runners keep their workspace between runs: reuse it, reset it to this commit and
+      # remove anything left over (an earlier plan file, .terraform, ...).
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -d .git ] || { git init -q --object-format=sha256 . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --force FETCH_HEAD
+          git clean -q -ffdx
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Download plan
+        run: |
+          az storage blob download --auth-mode login --only-show-errors \
+            --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            --container-name "${{ vars.TFSTATE_CONTAINER || 'tfstate' }}" \
+            --name "$PLAN_BLOB" --file tfplan >/dev/null
+
+      - name: terraform init
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER || 'tfstate' }}" \
+            -backend-config="key=${RG}.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: terraform apply
+        run: terraform apply -no-color tfplan
+
+      - name: Outputs
+        if: inputs.action == 'apply'
+        run: |
+          {
+            echo "## Platform deployed in \`$RG\`"
+            echo "* Web app: $(terraform output -raw web_app_url)"
+            echo
+            echo "Next: run **Deploy application** for \`$RG\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete saved plan
+        if: always()
+        run: |
+          az storage blob delete --auth-mode login --only-show-errors \
+            --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}" \
+            --container-name "${{ vars.TFSTATE_CONTAINER || 'tfstate' }}" \
+            --name "$PLAN_BLOB" || true
+          rm -f tfplan

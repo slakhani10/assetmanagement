@@ -24,7 +24,7 @@ locals {
   }, var.tags)
 }
 
-# An existing resource group (shared with the Terraform state and the runners). infra/bootstrap gives the
+# An existing resource group (shared with the Terraform state and the runners). bootstrap gives the
 # deployment identity its (scoped) rights on it.
 data "azurerm_resource_group" "main" {
   name = var.resource_group_name

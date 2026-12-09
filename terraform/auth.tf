@@ -1,5 +1,5 @@
 # Microsoft Entra ID sign-in. The app registration itself (and who may sign in) is created once by
-# infra/bootstrap; assigning users needs tenant-wide rights that the deployment identity doesn't have.
+# bootstrap/; assigning users needs tenant-wide rights that the deployment identity doesn't have.
 # Here we only point it at this web app and let the web app's managed identity sign in as it through a
 # federated credential, so there is no client secret to store, rotate or leak.
 

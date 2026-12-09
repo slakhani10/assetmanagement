@@ -51,7 +51,7 @@ run "private_site_with_entra_sign_in" {
   }
   assert {
     condition     = azurerm_linux_web_app.main.auth_settings_v2[0].active_directory_v2[0].client_id == var.entra_app_client_id
-    error_message = "Sign-in must use the app registration from infra/bootstrap."
+    error_message = "Sign-in must use the app registration from bootstrap/."
   }
   assert {
     condition     = azuread_application_federated_identity_credential.web_app[0].audiences == tolist(["api://AzureADTokenExchange"])
@@ -120,7 +120,7 @@ run "sign_in_needs_the_app_registration" {
   expect_failures = [azurerm_linux_web_app.main]
 }
 
-# What the Infrastructure workflow passes on a plan-only run before the runners exist, and when the
+# What the Deploy platform workflow could pass on a plan-only run before the runners exist, and when the
 # ENTRA_APP_CLIENT_ID repository variable is not set.
 run "empty_strings_from_ci_mean_unset" {
   command = plan

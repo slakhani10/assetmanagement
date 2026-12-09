@@ -5,7 +5,7 @@ variable "subscription_id" {
 }
 
 variable "resource_group_name" {
-  description = "Existing resource group to deploy into (the one infra/bootstrap was given). Resources use its region."
+  description = "Existing resource group to deploy into (the one bootstrap was given). Resources use its region."
   type        = string
 }
 
@@ -19,26 +19,10 @@ variable "environment" {
   default = "prod"
 }
 
-variable "github_repository" {
-  description = "Repository the runners serve, as owner/name."
-  type        = string
-  default     = "slakhani10/assetmanagement"
-}
-
-variable "runner_registration_token" {
-  description = <<-EOT
-    Short-lived (1 hour) repository runner registration token. Only used when a runner VM is created;
-    the Infrastructure workflow fetches a fresh one on every run.
-  EOT
-  type        = string
-  sensitive   = true
-  default     = ""
-}
-
 variable "runner_label" {
-  description = "Label that deployment jobs target (runs-on: [self-hosted, <label>])."
+  description = "Label the deployment jobs target (runs-on: [self-hosted, <label>]). Empty = the resource group name."
   type        = string
-  default     = "assetmgmt-private"
+  default     = ""
 }
 
 variable "runner_count" {

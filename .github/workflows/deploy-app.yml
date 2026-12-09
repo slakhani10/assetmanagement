@@ -1,34 +1,55 @@
-# Deploy app: tests and builds the package on a GitHub-hosted runner, then deploys it from a private
-# runner (the web app and its storage are only reachable inside the network) and waits until the new
-# version answers on /healthz. Also called by the Infrastructure workflow after it applies.
+name: Deploy application
 
-name: Deploy app
+# Tests and builds the Flask application on a GitHub-hosted runner, then deploys it from the private
+# runners (the web app and its storage are reachable only inside the network) to the platform created
+# by "Deploy platform", and waits until https://<app>/healthz reports the new version.
+# Everything is driven by scripts/build_package.sh and scripts/deploy_app.sh.
+#
+# Pull requests: tests, package build and script checks only. No Azure access.
+# Run workflow:  test & build → deploy (azure-production, approval).
+# To roll back, run it on an earlier commit or tag (the "Use workflow from" picker).
+# Can also be called from another workflow (workflow_call with secrets: inherit).
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      resource_group:
+        description: "Resource group of the platform"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      resource_group: { type: string, required: true }
+    outputs:
+      app_url:
+        description: "URL of the application (private)"
+        value: ${{ jobs.deploy.outputs.app_url }}
+  pull_request:
     paths:
       - "app/**"
       - "scripts/**"
       - ".github/workflows/deploy-app.yml"
-  workflow_dispatch: # run on an older commit (branch/tag picker) to roll back
-  workflow_call:
 
 permissions:
   contents: read
-  id-token: write
+  id-token: write # OIDC federation to Entra ID - no client secrets stored in GitHub
 
 concurrency:
-  group: deploy-app
+  group: app-${{ inputs.resource_group || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Test and build
+  # ---------------------------------------------------------------------------
+  lint:
+    name: test & build
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       # The repository uses SHA-256 object IDs, which actions/checkout can't fetch.
       - name: Check out
+        working-directory: .
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -42,33 +63,51 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Test
+      - name: Tests
         working-directory: app
         run: |
           pip install -r requirements-dev.txt
           python -m pytest -q
+
+      - name: Script checks
+        run: shellcheck scripts/*.sh
 
       - name: Build package
         run: BUILD_VERSION="${GITHUB_SHA:0:12}" ./scripts/build_package.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-package
+          name: app-package-${{ github.run_id }}
           path: dist/app.zip
           retention-days: 30
           if-no-files-found: error
 
+  # ---------------------------------------------------------------------------
   deploy:
-    name: Deploy (from the private runners)
-    needs: build
-    runs-on: [self-hosted, assetmgmt-private]
-    environment: production
+    name: Deploy
+    if: github.event_name != 'pull_request'
+    needs: lint
+    # The private runners carry the resource group name as a label.
+    runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', inputs.resource_group)) }}
+    # Configure required reviewers on this environment to gate changes.
+    environment: azure-production
+    outputs:
+      app_url: ${{ steps.deploy.outputs.app_url }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RESOURCE_GROUP: ${{ inputs.resource_group }}
+      PROJECT: ${{ vars.PROJECT || 'assetmgmt' }}
+      ENVIRONMENT_NAME: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
     steps:
+      # Self-hosted runners keep their workspace between runs: reuse it, reset it to this commit and
+      # remove anything left over (an earlier plan file, .terraform, ...).
       - name: Check out
+        working-directory: .
         env:
           TOKEN: ${{ github.token }}
         run: |
-          # Self-hosted runners keep their workspace between runs: reuse it, then reset it to this commit.
           [ -d .git ] || { git init -q --object-format=sha256 . && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
             fetch -q --depth=1 origin "$GITHUB_SHA"
@@ -77,21 +116,27 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: app-package
+          name: app-package-${{ github.run_id }}
           path: dist
 
-      - uses: azure/login@v2
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy and verify
-        env:
-          PROJECT: ${{ vars.PROJECT || 'assetmgmt' }}
-          ENVIRONMENT_NAME: ${{ vars.ENVIRONMENT_NAME || 'prod' }}
-          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
-        run: ./scripts/deploy_app.sh dist/app.zip
+        id: deploy
+        run: |
+          ./scripts/deploy_app.sh dist/app.zip
+          HOST=$(az webapp list -g "$RESOURCE_GROUP" --query "[?starts_with(name, 'app-$PROJECT-$ENVIRONMENT_NAME-')].defaultHostName | [0]" -o tsv)
+          echo "app_url=https://$HOST" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Application deployed to \`$RESOURCE_GROUP\`"
+            echo "* Version: \`${GITHUB_SHA:0:12}\`"
+            echo "* URL (private network only): https://$HOST"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign out of Azure
         if: always()

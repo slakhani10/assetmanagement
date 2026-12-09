@@ -20,7 +20,7 @@ terraform {
     }
   }
 
-  # State lives in Azure Storage (it contains generated passwords). infra/bootstrap creates the account;
+  # State lives in Azure Storage (it contains generated passwords). bootstrap creates the account;
   # save its backend_config output as backend.hcl, then: terraform init -backend-config=backend.hcl
   # State is encrypted at rest, versioned, accessed with Entra ID only and locked during runs.
   backend "azurerm" {}
@@ -30,7 +30,7 @@ provider "azurerm" {
   subscription_id = var.subscription_id
 
   # The deployment identity only has rights on its resource groups and can't register resource
-  # providers; infra/bootstrap registers them once.
+  # providers; bootstrap registers them once.
   resource_provider_registrations = "none"
 
   # Blob uploads (the app package) use Entra ID; the storage account has shared keys disabled.

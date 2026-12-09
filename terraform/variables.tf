@@ -5,7 +5,7 @@ variable "subscription_id" {
 }
 
 variable "resource_group_name" {
-  description = "Existing resource group to deploy into (the one infra/bootstrap was given), in the subscription above. Resources use its region."
+  description = "Existing resource group to deploy into (the one bootstrap was given), in the subscription above. Resources use its region."
   type        = string
 }
 
@@ -67,7 +67,7 @@ variable "hub_vnet_id" {
   description = <<-EOT
     Optional resource ID of an existing hub virtual network (with your VPN / ExpressRoute gateway).
     When set, the two networks are peered and the private DNS zones are linked to the hub, so machines
-    there (the GitHub runners from infra/runners, or VPN users) reach the site over private endpoints.
+    there (the GitHub runners from runner/, or VPN users) reach the site over private endpoints.
   EOT
   type        = string
   default     = null
@@ -175,7 +175,7 @@ variable "enable_entra_auth" {
 
 variable "entra_app_client_id" {
   description = <<-EOT
-    Client ID of the sign-in app registration created by infra/bootstrap (its entra_app_client_id output).
+    Client ID of the sign-in app registration created by bootstrap (its entra_app_client_id output).
     This configuration sets the app's redirect URI and lets the web app's managed identity sign in as it.
   EOT
   type        = string

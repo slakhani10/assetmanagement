@@ -64,13 +64,13 @@ variable "github_repository" {
   default     = "slakhani10/assetmanagement"
 }
 
-variable "github_environment" {
+variable "github_environments" {
   description = <<-EOT
-    GitHub environment the deployment jobs run in. Only jobs in this environment can sign in to Azure,
-    so protect it (required reviewers, main branch only) in the repository settings.
+    GitHub environments whose jobs may sign in to Azure: plan jobs run in azure-preview, apply jobs in
+    azure-production. Protect azure-production with required reviewers in the repository settings.
   EOT
-  type        = string
-  default     = "production"
+  type        = list(string)
+  default     = ["azure-preview", "azure-production"]
 }
 
 # ----------------------------------------------------------------- sign-in

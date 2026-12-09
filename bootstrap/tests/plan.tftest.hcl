@@ -37,11 +37,14 @@ run "github_identity_is_scoped" {
   command = plan
 
   assert {
-    condition     = azurerm_federated_identity_credential.github.subject == "repo:slakhani10/assetmanagement:environment:production"
-    error_message = "Only jobs in the production environment of this repository may sign in."
+    condition = toset([for c in azurerm_federated_identity_credential.github : c.subject]) == toset([
+      "repo:slakhani10/assetmanagement:environment:azure-preview",
+      "repo:slakhani10/assetmanagement:environment:azure-production",
+    ])
+    error_message = "Only jobs in this repository's azure-preview and azure-production environments may sign in."
   }
   assert {
-    condition     = azurerm_federated_identity_credential.github.issuer == "https://token.actions.githubusercontent.com"
+    condition     = alltrue([for c in azurerm_federated_identity_credential.github : c.issuer == "https://token.actions.githubusercontent.com"])
     error_message = "The identity must trust GitHub's OIDC issuer."
   }
   assert {
