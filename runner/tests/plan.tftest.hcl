@@ -15,10 +15,6 @@ variables {
 run "private_runners" {
   command = plan
 
-  variables {
-    runner_registration_token = "TESTTOKEN"
-  }
-
   assert {
     condition     = length(azurerm_linux_virtual_machine.runner) == 2
     error_message = "Two runners by default."
@@ -32,13 +28,24 @@ run "private_runners" {
     error_message = "Outbound traffic must go through the NAT gateway only."
   }
   assert {
-    condition     = strcontains(base64decode(azurerm_linux_virtual_machine.runner[0].custom_data), "--labels \"assetmgmt-private\"")
-    error_message = "Runners must register with the label the deployment jobs target."
+    condition     = output.runner_labels == "self-hosted,rg-assetmgmt-prod"
+    error_message = "Runners are labelled with the resource group, which the deployment jobs target."
+  }
+  assert {
+    condition     = !strcontains(base64decode(azurerm_linux_virtual_machine.runner[0].custom_data), "--token")
+    error_message = "No registration token may be stored in the VM model."
   }
 }
 
-run "token_required_to_create_runners" {
+run "custom_label" {
   command = plan
 
-  expect_failures = [azurerm_linux_virtual_machine.runner]
+  variables {
+    runner_label = "assetmgmt-private"
+  }
+
+  assert {
+    condition     = output.runner_labels == "self-hosted,assetmgmt-private"
+    error_message = "runner_label overrides the resource group label."
+  }
 }

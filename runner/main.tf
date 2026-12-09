@@ -1,5 +1,7 @@
 locals {
   name = "${var.project}-${var.environment}"
+  # Label the deployment jobs target: runs-on: [self-hosted, <label>]
+  runner_label = var.runner_label != "" ? var.runner_label : var.resource_group_name
   tags = merge({
     application = "real-estate-asset-management"
     environment = var.environment
@@ -136,21 +138,14 @@ resource "azurerm_linux_virtual_machine" "runner" {
 
   boot_diagnostics {}
 
-  custom_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-    github_repository  = var.github_repository
-    registration_token = var.runner_registration_token
-    runner_label       = var.runner_label
-  }))
+  # Installs the tools and stages the runner software. Registration happens afterwards, from the
+  # workflow (scripts/register-runner.sh via az vm run-command), so no token is ever stored here.
+  custom_data = base64encode(file("${path.module}/cloud-init.yaml"))
 
   lifecycle {
-    # The registration token changes on every run but is only needed when the VM is first created.
-    # To rebuild a runner (e.g. for a newer image): terraform apply -replace='azurerm_linux_virtual_machine.runner[0]'
+    # cloud-init only runs on first boot; editing it shouldn't silently rebuild working runners.
+    # To rebuild one: terraform apply -replace='azurerm_linux_virtual_machine.runner[0]'
     ignore_changes = [custom_data]
-
-    precondition {
-      condition     = var.runner_registration_token != ""
-      error_message = "runner_registration_token is required to create runner VMs (the Infrastructure workflow supplies it)."
-    }
   }
 
   depends_on = [

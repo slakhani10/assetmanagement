@@ -1,4 +1,4 @@
-# For running this configuration by hand. The GitHub "Infrastructure" workflow sets these itself.
+# For running this configuration by hand. The "Deploy platform" workflow sets these itself.
 # Copy to terraform.tfvars and adjust.
 subscription_id     = "00000000-0000-0000-0000-000000000000"
 resource_group_name = "rg-assetmgmt-prod" # existing; everything is created in it and its region
@@ -10,8 +10,8 @@ environment         = "prod"
 # Leave empty if you run them from inside the VNet (the GitHub workflows do).
 deployer_ip_addresses = ["203.0.113.10"]
 
-# Sign-in with Microsoft Entra ID: the app registration from infra/bootstrap
-# (terraform -chdir=infra/bootstrap output -raw entra_app_client_id). Who may sign in is set there.
+# Sign-in with Microsoft Entra ID: the app registration from bootstrap/
+# (terraform -chdir=bootstrap output -raw entra_app_client_id). Who may sign in is set there.
 enable_entra_auth   = true
 entra_app_client_id = "00000000-0000-0000-0000-000000000000"
 

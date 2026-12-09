@@ -122,7 +122,7 @@ resource "azurerm_linux_web_app" "main" {
 
     precondition {
       condition     = !var.enable_entra_auth || (var.entra_app_client_id != null && var.entra_app_client_id != "")
-      error_message = "enable_entra_auth needs entra_app_client_id (output of infra/bootstrap)."
+      error_message = "enable_entra_auth needs entra_app_client_id (output of bootstrap/)."
     }
   }
 }

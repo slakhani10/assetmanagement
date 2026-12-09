@@ -1,4 +1,4 @@
-# Produced by: terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl
+# Produced by: terraform -chdir=bootstrap output -raw backend_config > terraform/backend.hcl
 resource_group_name  = "rg-assetmgmt-tfstate"
 storage_account_name = "sttfstateabc123"
 container_name       = "tfstate"

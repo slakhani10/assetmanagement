@@ -1,5 +1,8 @@
 #cloud-config
-# Installs the tools the deployment jobs use and registers this VM as a GitHub Actions runner.
+# Installs the tools the deployment jobs use and stages the GitHub Actions runner software.
+# Registration happens later: the "Deploy private GitHub runner" workflow runs
+# scripts/register-runner.sh on the VM through `az vm run-command` with short-lived credentials that
+# are never written to Terraform state or the VM model.
 package_update: true
 package_upgrade: true
 packages:
@@ -15,7 +18,7 @@ packages:
   - python3-pip
 
 write_files:
-  - path: /opt/github-runner/setup.sh
+  - path: /opt/github-runner/stage.sh
     permissions: "0700"
     owner: root:root
     content: |
@@ -26,7 +29,7 @@ write_files:
       curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash
 
       # Terraform (HashiCorp's package repository)
-      curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
+      curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor --yes -o /usr/share/keyrings/hashicorp.gpg
       echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
         > /etc/apt/sources.list.d/hashicorp.list
       apt-get update -q && apt-get install -y -q terraform
@@ -40,20 +43,7 @@ write_files:
       tar xzf runner.tar.gz && rm runner.tar.gz
       ./bin/installdependencies.sh
       chown -R github-runner:github-runner "$dir"
-
-      sudo -u github-runner ./config.sh --unattended --replace \
-        --url "https://github.com/${github_repository}" \
-        --token "$(cat /opt/github-runner/token)" \
-        --name "$(hostname)" \
-        --labels "${runner_label}" \
-        --work _work
-      ./svc.sh install github-runner
-      ./svc.sh start
-      shred -u /opt/github-runner/token
-  - path: /opt/github-runner/token
-    permissions: "0600"
-    owner: root:root
-    content: ${registration_token}
+      touch /opt/github-runner/staged
 
 runcmd:
-  - [bash, /opt/github-runner/setup.sh]
+  - [bash, /opt/github-runner/stage.sh]

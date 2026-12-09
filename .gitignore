@@ -1,21 +1,34 @@
+# Python / application
 __pycache__/
 *.pyc
 .venv/
 venv/
 instance/
 app/uploads/
+app/assetmgmt/VERSION
 dist/
 build/
 *.db
 .pytest_cache/
+
 # Terraform
-.terraform/
+**/.terraform/*
 *.tfstate
 *.tfstate.*
-infra/backend.hcl
-infra/.terraform.lock.hcl.bak
-terraform.tfvars
-*.tfplan
-tfplan
 crash.log
-app/assetmgmt/VERSION
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+backend.hcl
+tfplan
+*.tfplan
+plan.txt
+outputs.json
+
+# Local
+.env
